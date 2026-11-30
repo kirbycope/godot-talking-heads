@@ -69,10 +69,14 @@ func _ready() -> void:
 	# Check if this is the game rather than the editor, whose own buses must not be touched
 	if not Engine.is_editor_hint():
 		ensure_bus()
-		# A web export plays audio as samples unless told otherwise, and effects do not run on samples, so the
-		# spectrum analyzer would hear nothing. Streaming runs them on every platform.
 		if is_instance_valid(voice):
+			# A web export plays audio as samples unless told otherwise, and effects do not run on samples, so
+			# the spectrum analyzer would hear nothing. Streaming runs them on every platform.
 			voice.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+			# And a web export can start the voice on Master even when its scene names the listen_bus, so put it
+			# there now that the bus is sure to exist
+			if listen_bus != &"":
+				voice.bus = listen_bus
 	# Wait a while before the first blink
 	until_blink = randf_range(blink_every.x, blink_every.y)
 

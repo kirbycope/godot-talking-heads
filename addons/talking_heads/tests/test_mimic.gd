@@ -91,3 +91,15 @@ func test_the_voice_streams_so_the_analyzer_hears_it_on_the_web() -> void:
 	other.add_child(player)
 	add_child_autofree(other)
 	assert_eq(player.playback_type, AudioServer.PLAYBACK_TYPE_STREAM)
+
+
+func test_the_voice_is_put_on_the_listen_bus() -> void:
+	# A web export can start a scene's voice on Master whatever bus the scene names
+	var player: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+	var other: TalkingHead = TalkingHead.new()
+	other.listen_bus = &"TalkingHeadsVoiceTest"
+	other.voice = player
+	other.add_child(player)
+	add_child_autofree(other)
+	assert_eq(player.bus, &"TalkingHeadsVoiceTest")
+	AudioServer.remove_bus(AudioServer.get_bus_index(&"TalkingHeadsVoiceTest"))

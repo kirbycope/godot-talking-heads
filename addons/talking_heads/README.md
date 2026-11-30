@@ -151,8 +151,9 @@ mesh, for a cutscene or an emote. Leave the TalkingHead out of that character, o
 | `blink_length` | `0.15` | How long a blink takes, in seconds. |
 | `track_timeout` | `0.5` | Seconds a face given to `track()` is followed after the last one. |
 
-The voice plays as a stream rather than a sample: Godot's web exports play samples by default, and effects (the
-spectrum analyzer the loudness comes from) do not run on samples.
+When the game starts the TalkingHead puts its voice on the `listen_bus` and has it play as a stream rather than a
+sample. Both are for web exports: those play samples by default, and effects (the spectrum analyzer the loudness
+comes from) do not run on samples; and they can start a scene's voice on Master whatever bus the scene names.
 
 ## Multiplayer
 
