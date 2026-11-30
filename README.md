@@ -3,7 +3,8 @@
 # Talking Heads for Godot 4.8+
 
 Lip sync, expressions and blinks: a `TalkingHead` node that moves a character's mouth and eyelids with its shape keys, in time
-with a recorded line from Rhubarb Lip Sync's cues or with how loud the voice is, with a smile or frown on top.
+with a recorded line from Rhubarb Lip Sync's cues or with how loud the voice is, with a smile or frown on top. In
+the browser it can copy you instead, from your webcam and microphone.
 
 Play the demo in a browser at <https://timothycope.com/godot-talking-heads/>.
 

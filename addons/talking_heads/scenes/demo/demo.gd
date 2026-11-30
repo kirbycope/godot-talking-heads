@@ -1,6 +1,7 @@
 extends Node3D
 ## The Talking Heads demo: a head that says a line with its mouth shapes, babbles by loudness, smiles, frowns,
-## blinks and holds any one shape. Its voice is a beeping hum made here from the cues, so the demo needs no
+## blinks and holds any one shape, and in the web build copies the person's face from the webcam and their voice
+## from the microphone. Its voice is a beeping hum made here from the cues, so the demo needs no
 ## recording; a game says real lines the same way.
 
 ## Rhubarb Lip Sync's cues for the line, in the TSV it writes: a time in seconds, a tab, a mouth shape.
@@ -12,6 +13,10 @@ const RATE: int = 22050 ## Samples per second of the made-up voice.
 @export var head: TalkingHead ## The head being shown off.
 @export var mood_label: Label ## Shows the mood slider's value.
 @export var hold_picker: OptionButton ## Lists every shape to hold.
+@export var mimic: TalkingHeadMimic ## Copies the person at the computer.
+@export var webcam: CheckButton ## Copies the face from the webcam.
+@export var microphone: CheckButton ## Copies the voice from the microphone.
+@export var mimic_status: Label ## Says what the webcam and microphone are doing.
 
 
 ## Called when the node enters the scene tree for the first time.
@@ -47,6 +52,23 @@ func _on_mood_value_changed(value: float) -> void:
 ## Holds the picked shape, or nothing.
 func _on_hold_item_selected(index: int) -> void:
 	head.hold = &"" if index == 0 else TalkingHead.SHAPES[index - 1]
+
+
+## Turns copying the person on or off to match the two switches. It is a click, which a browser needs before it
+## will ask for the camera or microphone.
+func _on_copy_toggled(_on: bool) -> void:
+	mimic.stop()
+	if webcam.button_pressed or microphone.button_pressed:
+		mimic.start(webcam.button_pressed, microphone.button_pressed)
+
+
+## Says what the webcam and microphone are doing.
+func _on_mimic_status_changed(camera: String, microphone_state: String) -> void:
+	if camera == "unsupported" or microphone_state == "unsupported":
+		mimic_status.text = "The webcam and microphone work in the web build of this demo."
+		return
+	var says: Dictionary[String, String] = {"off": "off", "starting": "starting...", "on": "on", "denied": "not allowed", "error": "not available"}
+	mimic_status.text = "Webcam %s, microphone %s." % [says.get(camera, camera), says.get(microphone_state, microphone_state)]
 
 
 ## A hum that rises and falls with the line's cues, loudest on the open shapes and silent at rest.

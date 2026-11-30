@@ -43,3 +43,11 @@ func test_the_controls_reach_the_head() -> void:
 func test_the_made_up_voice_lasts_as_long_as_the_line() -> void:
 	var wav: AudioStreamWAV = preload("res://addons/talking_heads/scenes/demo/demo.gd").voice_for("0.00\tX\n0.20\tD\n1.00\tX\n")
 	assert_almost_eq(wav.get_length(), 1.0, 0.01)
+
+
+func test_the_copy_switches_explain_themselves_off_the_web() -> void:
+	var demo: Node3D = add_child_autofree(DEMO.instantiate())
+	var webcam: CheckButton = demo.get_node("UI/Panel/Rows/Webcam")
+	webcam.button_pressed = true
+	assert_string_contains((demo.get_node("UI/Panel/Rows/MimicStatus") as Label).text, "web build")
+	assert_eq((demo.get_node("Mimic") as TalkingHeadMimic).head, demo.get_node("TalkingHead"))

@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://addons/talking_heads/scenes/demo/demo.gd" id="1_demo"]
 [ext_resource type="PackedScene" path="res://addons/talking_heads/assets/demo_head.glb" id="2_head"]
 [ext_resource type="Script" path="res://addons/talking_heads/scripts/talking_head.gd" id="3_talk"]
+[ext_resource type="Script" path="res://addons/talking_heads/scripts/mimic.gd" id="4_mimic"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
 sky_top_color = Color(0.36, 0.5, 0.72, 1)
@@ -20,9 +21,13 @@ ambient_light_source = 3
 ambient_light_energy = 0.8
 tonemap_mode = 4
 
-[node name="Demo" type="Node3D" node_paths=PackedStringArray("head", "mood_label", "hold_picker")]
+[node name="Demo" type="Node3D" node_paths=PackedStringArray("head", "mood_label", "hold_picker", "mimic", "webcam", "microphone", "mimic_status")]
 script = ExtResource("1_demo")
 head = NodePath("TalkingHead")
+mimic = NodePath("Mimic")
+webcam = NodePath("UI/Panel/Rows/Webcam")
+microphone = NodePath("UI/Panel/Rows/Microphone")
+mimic_status = NodePath("UI/Panel/Rows/MimicStatus")
 mood_label = NodePath("UI/Panel/Rows/MoodLabel")
 hold_picker = NodePath("UI/Panel/Rows/Hold")
 
@@ -48,13 +53,17 @@ bus = &"Voice"
 script = ExtResource("3_talk")
 voice = NodePath("../Voice")
 
+[node name="Mimic" type="Node" parent="." node_paths=PackedStringArray("head")]
+script = ExtResource("4_mimic")
+head = NodePath("../TalkingHead")
+
 [node name="UI" type="CanvasLayer" parent="."]
 
 [node name="Panel" type="PanelContainer" parent="UI"]
 offset_left = 24.0
 offset_top = 24.0
 offset_right = 344.0
-offset_bottom = 460.0
+offset_bottom = 600.0
 
 [node name="Rows" type="VBoxContainer" parent="UI/Panel"]
 layout_mode = 2
@@ -100,8 +109,30 @@ text = "Hold a shape"
 [node name="Hold" type="OptionButton" parent="UI/Panel/Rows"]
 layout_mode = 2
 
+[node name="CopyLabel" type="Label" parent="UI/Panel/Rows"]
+layout_mode = 2
+text = "Copy me"
+
+[node name="Webcam" type="CheckButton" parent="UI/Panel/Rows"]
+layout_mode = 2
+text = "Webcam (face)"
+
+[node name="Microphone" type="CheckButton" parent="UI/Panel/Rows"]
+layout_mode = 2
+text = "Microphone (voice)"
+
+[node name="MimicStatus" type="Label" parent="UI/Panel/Rows"]
+custom_minimum_size = Vector2(296, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Your browser asks first. Nothing leaves the page."
+autowrap_mode = 3
+
 [connection signal="pressed" from="UI/Panel/Rows/Say" to="." method="_on_say_pressed"]
 [connection signal="pressed" from="UI/Panel/Rows/Babble" to="." method="_on_babble_pressed"]
 [connection signal="pressed" from="UI/Panel/Rows/Blink" to="." method="_on_blink_pressed"]
 [connection signal="value_changed" from="UI/Panel/Rows/Mood" to="." method="_on_mood_value_changed"]
 [connection signal="item_selected" from="UI/Panel/Rows/Hold" to="." method="_on_hold_item_selected"]
+[connection signal="toggled" from="UI/Panel/Rows/Webcam" to="." method="_on_copy_toggled"]
+[connection signal="toggled" from="UI/Panel/Rows/Microphone" to="." method="_on_copy_toggled"]
+[connection signal="status_changed" from="Mimic" to="." method="_on_mimic_status_changed"]

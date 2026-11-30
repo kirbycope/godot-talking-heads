@@ -13,7 +13,8 @@ extends Node
 ## worked out for it, so the mouth makes the real shapes in time with the words. Anything playing on the
 ## listen_bus without cues opens the jaw by how loud it is, which needs no preparation but only flaps. The mood
 ## smiles or frowns over either, and hold keeps any one shape on; both show in the editor as well. While the
-## game runs it also blinks every few seconds.
+## game runs it also blinks every few seconds. track() hands it a face from elsewhere, such as a webcam (see
+## TalkingHeadMimic), which it follows in place of the voice for as long as the face keeps coming.
 
 ## Rhubarb Lip Sync's mouth shapes as the visemes that look like them. X, its rest, is no shape at all.
 const RHUBARB: Dictionary[String, StringName] = {
@@ -45,6 +46,7 @@ const BLINK_SHAPES: Array[StringName] = [&"eyeBlinkLeft", &"eyeBlinkRight"]
 @export var speed: float = 25.0 ## How quickly the mouth reaches each new shape. Higher is snappier.
 @export var quiet_db: float = -45.0 ## Loudness on the listen_bus at which the jaw is shut, in decibels.
 @export var loud_db: float = -12.0 ## Loudness on the listen_bus at which the jaw is as open as it goes, in decibels.
+@export var track_timeout: float = 0.5 ## Seconds a face given to track() is followed after the last one arrived.
 @export_group("Blinking")
 @export var blinks: bool = true ## Blinks by itself while the game runs.
 @export var blink_every: Vector2 = Vector2(2.0, 6.0) ## The shortest and longest wait between blinks, in seconds; each wait is picked at random between them.
@@ -56,6 +58,8 @@ var cue_shapes: Array[StringName] = [] ## The viseme each cue shows, empty for t
 var weights: Dictionary[StringName, float] = {} ## How far each key is applied right now.
 var blink_time: float = -1.0 ## How far into a blink the eyes are, in seconds, or -1 between blinks.
 var until_blink: float = 0.0 ## Seconds until the next blink starts by itself.
+var tracked: Dictionary[StringName, float] = {} ## The last face given to track().
+var tracked_age: float = INF ## Seconds since the last face was given to track().
 
 
 ## Called when the node enters the scene tree for the first time.
@@ -65,6 +69,10 @@ func _ready() -> void:
 	# Check if this is the game rather than the editor, whose own buses must not be touched
 	if not Engine.is_editor_hint():
 		ensure_bus()
+		# A web export plays audio as samples unless told otherwise, and effects do not run on samples, so the
+		# spectrum analyzer would hear nothing. Streaming runs them on every platform.
+		if is_instance_valid(voice):
+			voice.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	# Wait a while before the first blink
 	until_blink = randf_range(blink_every.x, blink_every.y)
 
@@ -85,14 +93,15 @@ func _process(delta: float) -> void:
 	# Check if there is a face to move
 	if meshes.is_empty():
 		return
-	# Work out where each key should be
-	var target: Dictionary[StringName, float] = target_weights(line_time(), loudness())
+	# Work out where each key should be: a face being tracked, or else the voice
+	tracked_age += delta
+	var target: Dictionary[StringName, float] = tracked_weights() if is_tracking() else target_weights(line_time(), loudness())
 	# Ease toward it at the same rate whatever the frame rate
 	var step: float = 1.0 - exp(-speed * delta)
 	for shape: StringName in SHAPES:
 		weights[shape] = lerpf(weights.get(shape, 0.0), target.get(shape, 0.0), step)
 	# Blink, faster than the easing could, and only in the game, where it would not distract the editing
-	if blinks and not Engine.is_editor_hint():
+	if blinks and not Engine.is_editor_hint() and not is_tracking():
 		until_blink -= delta
 		if until_blink <= 0.0:
 			blink()
@@ -117,6 +126,27 @@ func say(line: AudioStream, cues: String = "") -> void:
 	# Play it
 	voice.stream = line
 	voice.play()
+
+
+## Follows a face from elsewhere, such as a webcam: each key's weight from 0 to 1, by the names in SHAPES. It
+## replaces the voice, the mood and the blinking (the face blinks for itself) until track_timeout passes without
+## another; a held shape still goes on top.
+func track(face: Dictionary[StringName, float]) -> void:
+	tracked = face
+	tracked_age = 0.0
+
+
+## Whether a face given to track() is being followed.
+func is_tracking() -> bool:
+	return tracked_age < track_timeout
+
+
+## Where each key should be while tracking: the tracked face, with the held shape on top.
+func tracked_weights() -> Dictionary[StringName, float]:
+	var target: Dictionary[StringName, float] = tracked.duplicate()
+	if hold != &"":
+		target[hold] = 1.0
+	return target
 
 
 ## Blinks now, and waits a fresh while before blinking by itself again.

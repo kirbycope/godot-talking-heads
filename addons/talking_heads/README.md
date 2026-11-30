@@ -6,7 +6,8 @@ Lip sync and expressions for Godot 4.8. A `TalkingHead` node moves a character's
 (blend shapes, in Godot): in time with a recorded line, from the mouth shapes
 [Rhubarb Lip Sync](https://github.com/DanielSWolf/rhubarb-lip-sync) works out for it, or with how loud the
 voice is when there is nothing prepared. A smile or frown goes on top, any one shape can be held, and the eyes
-blink by themselves every few seconds.
+blink by themselves every few seconds. In a web export, `TalkingHeadMimic` makes the head copy the person at the
+computer instead: their face from the webcam, their voice from the microphone.
 
 It is a script, not an animation. You call `say()` and it sets the shape keys every frame.
 
@@ -17,7 +18,7 @@ push to `main` and hands it straight to Pages, so the export itself is never com
 
 **Say a line** plays a line with its cues, **Babble** plays one without, **Blink** blinks, the **Mood** slider
 smiles and frowns, and **Hold a shape** keeps any one of the shapes on (`eyeBlinkLeft` is a wink). The head also
-blinks by itself. The voice is a hum the demo makes from the cues, so it needs
+blinks by itself. Under **Copy me**, **Webcam** and **Microphone** make it copy you; your browser asks first. The voice is a hum the demo makes from the cues, so it needs
 no recording.
 
 ## Installing
@@ -100,6 +101,36 @@ its two values, each blink taking `blink_length`. `head.blink()` blinks now; `bl
 by itself. A blink closes the eyes over anything held, so `hold = &"eyeBlinkLeft"` is a wink that still blinks
 the other eye.
 
+### Copying the person at the computer (web exports)
+
+`TalkingHeadMimic` makes a TalkingHead copy whoever is in front of the webcam: their jaw, smile, frown, pucker,
+rounded lips and blinks. With the camera off, or when it cannot see a face, the microphone's loudness opens the
+jaw instead. Add one, point its **Head** at the TalkingHead, and start it from a button:
+
+```gdscript
+func _on_copy_me_pressed() -> void:
+	$Mimic.start(true, true)    # camera, microphone
+```
+
+- It works in web exports only. Elsewhere `start()` reports `"unsupported"` through `status_changed`.
+- The browser does the work. The page loads Google's MediaPipe Face Landmarker (Apache 2.0, version 1.2.3, from
+  jsDelivr, with its face model from Google) the first time the camera starts, and reads the microphone with Web
+  Audio. Nothing is recorded or sent anywhere; the camera and microphone stay in the page.
+- Browsers allow the camera and microphone only on a secure page (HTTPS, or localhost), ask the person first, and
+  only ask in answer to a click or key press, so call `start()` from one.
+- It copies like a mirror: closing your left eye closes the head's right, across from it. Set `mirror` off to
+  match sides instead.
+- `status_changed(camera, microphone)` reports each as `off`, `starting`, `on`, `denied`, `error` or
+  `unsupported`. `stop()` turns both off.
+- While it follows a face the head does not blink by itself or take its mood; a held shape still goes on top.
+
+A webcam reads a face more faintly than it moves, so the head's keys are scaled up: `jaw_gain` and `smile_gain`,
+and an eye counts as shut from a blink score of `blink_shut` (0.5) and open below `blink_open` (0.2). Tune them
+if the head does too little or too much.
+
+`TalkingHead.track(face)` is what it calls, and anything else that can read a face can call it too: a dictionary
+of the keys above, each from 0 to 1, followed for as long as new ones keep coming (`track_timeout`).
+
 ### Animating the keys yourself
 
 The shape keys are ordinary properties, so an `AnimationPlayer` can key them with a **Blend Shape** track on the
@@ -118,6 +149,10 @@ mesh, for a cutscene or an emote. Leave the TalkingHead out of that character, o
 | `blinks` | `true` | Blinks by itself while the game runs. |
 | `blink_every` | `(2, 6)` | The shortest and longest wait between blinks, in seconds. |
 | `blink_length` | `0.15` | How long a blink takes, in seconds. |
+| `track_timeout` | `0.5` | Seconds a face given to `track()` is followed after the last one. |
+
+The voice plays as a stream rather than a sample: Godot's web exports play samples by default, and effects (the
+spectrum analyzer the loudness comes from) do not run on samples.
 
 ## Multiplayer
 
@@ -145,6 +180,11 @@ nothing else in the file changes. How far each body's lips run is measured in th
 the kit's November 2026 release; a newer release may need it measured again. `--report` prints what it found and
 changes nothing.
 
+## Privacy
+
+The webcam and microphone are only used after the person allows them and only while `TalkingHeadMimic` is
+running. The face model runs in their browser; no image, sound or reading leaves the page.
+
 ## Example resources
 
 | File | What it is | What uses it |
@@ -155,5 +195,6 @@ It is an example only. A game brings its own characters.
 
 ## Tests
 
-`tests/` runs on GUT: `test_talking_head.gd` the node, `test_demo.gd` the demo and its head,
+`tests/` runs on GUT: `test_talking_head.gd` the node, `test_mimic.gd` the mimic's mapping and tracking,
+`test_demo.gd` the demo and its head,
 `test_editor_plugin.gd` the plugin, and `test_texture_import_policy.gd` the texture import settings.

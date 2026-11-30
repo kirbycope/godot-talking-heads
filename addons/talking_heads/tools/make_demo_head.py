@@ -6,7 +6,9 @@ Run with Blender 5.2 from the repository root:
 An egg-shaped head with two eyes, two eyelids and a cartoon mouth. The mouth is a flat disc laid on the face, and each
 shape key is a new outline for it: how wide, how open, how far the corners curl up or down. That is enough
 to show every key plainly without a rigged face, and it is made here, so the demo carries nobody else's model.
-Each eyelid is a cap of skin over the top of its eye that sweeps down over the whole eye to blink.
+Each eye has an upper and a lower lid, caps of skin over its top and bottom that sweep together to meet across
+the middle. A shape key moves each point in a straight line, which cuts inside the curve it stands in for, so a
+lid that swept the whole eye would pass through the pupil halfway; two lids each sweep half as far.
 """
 import bpy, bmesh, math, os
 
@@ -15,10 +17,10 @@ HEAD = (0.25, 0.23, 0.28)   # the head's radii across, front to back, and up, in
 MOUTH_Z = -0.09             # the middle of the mouth, below the head's centre
 RING = 48                   # points around the mouth's outline
 EYE = (0.045, 0.03, 0.05)   # an eye's radii across, front to back, and up
-LID_SCALE = 1.32            # an eyelid sits this far out from its eye, so it clears the eye and the pupil all the way down
-LID_OPEN = 40.0             # degrees down from the top of the eye that an open lid covers
-LID_SHUT = 165.0            # and a shut one
-LID_RINGS, LID_SEGMENTS = 10, 32
+LID_SCALE = 1.45            # a lid sits this far out from its eye, so it clears the eye and the pupil all the way across
+UPPER = (40.0, 100.0)       # degrees down from the top of the eye that an upper lid covers, open and shut
+LOWER = (30.0, 82.0)        # and up from the bottom that a lower lid covers; shut, the two overlap a little
+LID_RINGS, LID_SEGMENTS = 8, 32
 RINGS = 6                   # rings from the middle of the mouth out to its outline
 
 # Each mouth: (half width, half height, corner curl). The rest pose is a thin closed line.
@@ -80,18 +82,26 @@ def mouth_faces() -> list:
     return faces
 
 
-def eyelid_points(centre: tuple, cover: float) -> list:
-    """An eyelid covering its eye from the top down to cover degrees: the top point, then rings of points."""
+def eyelid_points(centre: tuple, cover: float, upper: bool) -> list:
+    """A lid covering its eye from the top (or the bottom) to cover degrees: the pole, then rings of points."""
     rx, ry, rz = (r * LID_SCALE for r in EYE)
-    points = [(centre[0], centre[1], centre[2] + rz)]
+    up = 1.0 if upper else -1.0
+    points = [(centre[0], centre[1], centre[2] + up * rz)]
     for ring in range(1, LID_RINGS + 1):
         polar = math.radians(cover * ring / LID_RINGS)
         for i in range(LID_SEGMENTS):
-            around = 2.0 * math.pi * i / LID_SEGMENTS
+            # Going the other way round the lower lid keeps its faces turned outward
+            around = up * 2.0 * math.pi * i / LID_SEGMENTS
             points.append((centre[0] + rx * math.sin(polar) * math.cos(around),
                            centre[1] + ry * math.sin(polar) * math.sin(around),
-                           centre[2] + rz * math.cos(polar)))
+                           centre[2] + up * rz * math.cos(polar)))
     return points
+
+
+def eye_lids(centre: tuple, shut: bool) -> list:
+    """Both lids of one eye, open or shut: the upper's points, then the lower's."""
+    return (eyelid_points(centre, UPPER[1] if shut else UPPER[0], True)
+            + eyelid_points(centre, LOWER[1] if shut else LOWER[0], False))
 
 
 def eyelid_faces(first: int) -> list:
@@ -141,10 +151,11 @@ def main() -> None:
         ellipsoid('Eye', EYE, eye, white)
         ellipsoid('Pupil', (0.022, 0.015, 0.026), (eye[0], eye[1] - 0.022, eye[2] - 0.004), pupil)
     # The eyelids: one mesh, both lids, a blink key for each. The character's left eye is on +x.
-    lid_points = eyelid_points(centres[1], LID_OPEN) + eyelid_points(centres[-1], LID_OPEN)
-    half = len(lid_points) // 2
+    lid_points = eye_lids(centres[1], False) + eye_lids(centres[-1], False)
+    cap = len(lid_points) // 4
+    half = 2 * cap
     lids_me = bpy.data.meshes.new('Eyelids')
-    lids_me.from_pydata(lid_points, [], eyelid_faces(0) + eyelid_faces(half))
+    lids_me.from_pydata(lid_points, [], [f for first in range(0, len(lid_points), cap) for f in eyelid_faces(first)])
     for poly in lids_me.polygons:
         poly.use_smooth = True
     lids_me.update()
@@ -158,7 +169,7 @@ def main() -> None:
     lids.shape_key_add(name='Basis', from_mix=False)
     for name, side in (('eyeBlinkLeft', 1), ('eyeBlinkRight', -1)):
         key = lids.shape_key_add(name=name, from_mix=False)
-        shut = eyelid_points(centres[side], LID_SHUT)
+        shut = eye_lids(centres[side], True)
         start = 0 if side == 1 else half
         for i, p in enumerate(shut):
             key.data[start + i].co = p
