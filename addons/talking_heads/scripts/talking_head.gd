@@ -1,0 +1,225 @@
+@tool
+@icon("res://addons/talking_heads/assets/talking_head.svg")
+class_name TalkingHead
+extends Node
+## Moves a character's mouth with its viseme and expression shape keys (blend shapes, in Godot).
+##
+## It drives every MeshInstance3D under its parent that has a jawOpen shape key, so a beard or a separate mouth
+## mesh moves with the face. Put it beside the character's model, or anywhere under the same parent, and call
+## find_face_in() when a different model is put on (it suits a node's child_entered_tree signal).
+##
+## It talks two ways. say() plays a recorded line on the voice player with the mouth shapes Rhubarb Lip Sync
+## worked out for it, so the mouth makes the real shapes in time with the words. Anything playing on the
+## listen_bus without cues opens the jaw by how loud it is, which needs no preparation but only flaps. The mood
+## smiles or frowns over either, and hold keeps any one shape on; both show in the editor as well.
+
+## Rhubarb Lip Sync's mouth shapes as the visemes that look like them. X, its rest, is no shape at all.
+const RHUBARB: Dictionary[String, StringName] = {
+	"A": &"viseme_PP", # closed, lips pressed: P, B, M
+	"B": &"viseme_kk", # slightly open, teeth together: K, S, T, EE
+	"C": &"viseme_E", # open: EH, AE
+	"D": &"viseme_aa", # wide open: AA
+	"E": &"viseme_O", # slightly rounded: AO, ER
+	"F": &"viseme_U", # puckered: UW, OW, W
+	"G": &"viseme_FF", # upper teeth on the lower lip: F, V
+	"H": &"viseme_nn", # tongue behind the upper teeth: a long L
+	"X": &"",
+}
+## Every key the head moves: the Oculus/Meta viseme set (viseme_sil is the rest pose, so it is the mesh itself)
+## and four expressions. A model needs these names on its shape keys.
+const SHAPES: Array[StringName] = [
+	&"viseme_PP", &"viseme_FF", &"viseme_TH", &"viseme_DD", &"viseme_kk", &"viseme_CH", &"viseme_SS",
+	&"viseme_nn", &"viseme_RR", &"viseme_aa", &"viseme_E", &"viseme_I", &"viseme_O", &"viseme_U",
+	&"jawOpen", &"mouthSmile", &"mouthFrown", &"mouthPucker",
+]
+
+@export var voice: AudioStreamPlayer3D ## Plays the lines given to say(). Set it to play on the listen_bus for the loudness to work.
+@export var listen_bus: StringName = &"Voice" ## Bus whose loudness opens the jaw when there are no cues. Made, with a spectrum analyzer on it, when the game starts if it is not there. Blank turns this off.
+@export_range(-1.0, 1.0) var mood: float = 0.0 ## Above zero smiles, below zero frowns.
+@export var hold: StringName = &"" ## A shape kept on at full strength, as well as the talking. Blank holds nothing.
+@export var speed: float = 25.0 ## How quickly the mouth reaches each new shape. Higher is snappier.
+@export var quiet_db: float = -45.0 ## Loudness on the listen_bus at which the jaw is shut, in decibels.
+@export var loud_db: float = -12.0 ## Loudness on the listen_bus at which the jaw is as open as it goes, in decibels.
+
+var meshes: Array[MeshInstance3D] = [] ## The meshes with the face keys.
+var cue_times: PackedFloat64Array = [] ## When each mouth shape of the current line starts, in seconds.
+var cue_shapes: Array[StringName] = [] ## The viseme each cue shows, empty for the rest pose.
+var weights: Dictionary[StringName, float] = {} ## How far each key is applied right now.
+
+
+## Called when the node enters the scene tree for the first time.
+func _ready() -> void:
+	# Pick up a face already under the same parent
+	find_face_in(get_parent())
+	# Check if this is the game rather than the editor, whose own buses must not be touched
+	if not Engine.is_editor_hint():
+		ensure_bus()
+
+
+## Offers the shape names for hold in the inspector, leaving it free to be blank.
+func _validate_property(property: Dictionary) -> void:
+	if property.name == "hold":
+		property.hint = PROPERTY_HINT_ENUM_SUGGESTION
+		property.hint_string = ",".join(SHAPES)
+
+
+## Called each frame. Eases every key toward where the voice, the bus, the mood and the hold want it.
+func _process(delta: float) -> void:
+	# Forget meshes whose model was taken off, by index, since a freed mesh cannot be held in a typed variable
+	for index: int in range(meshes.size() - 1, -1, -1):
+		if not is_instance_valid(meshes[index]):
+			meshes.remove_at(index)
+	# Check if there is a face to move
+	if meshes.is_empty():
+		return
+	# Work out where each key should be
+	var target: Dictionary[StringName, float] = target_weights(line_time(), loudness())
+	# Ease toward it at the same rate whatever the frame rate
+	var step: float = 1.0 - exp(-speed * delta)
+	for shape: StringName in SHAPES:
+		weights[shape] = lerpf(weights.get(shape, 0.0), target.get(shape, 0.0), step)
+	# Show it
+	apply()
+
+
+## Plays a line on the voice player. cues is Rhubarb Lip Sync's TSV output for it; without cues the jaw follows
+## the line's loudness instead, when the voice player plays on the listen_bus.
+func say(line: AudioStream, cues: String = "") -> void:
+	# Take the line's mouth shapes
+	set_cues(cues)
+	# Check if there is a voice to play it on
+	if not is_instance_valid(voice):
+		push_warning("TalkingHead has no voice player to say the line on")
+		return
+	# Play it
+	voice.stream = line
+	voice.play()
+
+
+## Reads Rhubarb Lip Sync's TSV output: one cue per line, a time in seconds, a tab, a mouth shape letter.
+func set_cues(cues: String) -> void:
+	cue_times.clear()
+	cue_shapes.clear()
+	for line: String in cues.split("\n", false):
+		var parts: PackedStringArray = line.strip_edges().split("\t")
+		# Skip anything that is not a cue
+		if parts.size() < 2 or not parts[0].is_valid_float():
+			continue
+		cue_times.append(parts[0].to_float())
+		cue_shapes.append(RHUBARB.get(parts[1].strip_edges(), &""))
+
+
+## The viseme the current line shows at the given time into it, empty for the rest pose.
+func shape_at(time: float) -> StringName:
+	# Find the last cue that has started by then
+	var index: int = cue_times.bsearch(time, false) - 1
+	return cue_shapes[index] if index >= 0 else &""
+
+
+## How far into the line being said the voice is, in seconds, or -1 when no line with cues is playing.
+func line_time() -> float:
+	# Check if a line with cues is playing
+	if cue_times.is_empty() or not is_instance_valid(voice) or not voice.playing:
+		return -1.0
+	# Count the audio already mixed but not yet heard, so the mouth is not early
+	return voice.get_playback_position() + AudioServer.get_time_since_last_mix()
+
+
+## How loud the listen_bus is, from 0 (quiet_db or less) to 1 (loud_db or more).
+func loudness() -> float:
+	var analyzer: AudioEffectSpectrumAnalyzerInstance = _analyzer()
+	# Check if there is anything to listen with
+	if analyzer == null:
+		return 0.0
+	# Take the louder channel across the range a voice speaks in
+	var magnitude: Vector2 = analyzer.get_magnitude_for_frequency_range(80.0, 4000.0)
+	return clampf(inverse_lerp(quiet_db, loud_db, linear_to_db(maxf(magnitude.x, magnitude.y))), 0.0, 1.0)
+
+
+## Where each key should be: the cue's viseme while a line with cues plays, else the jaw open by the loudness,
+## with the mood and the held shape on top.
+func target_weights(time: float, level: float) -> Dictionary[StringName, float]:
+	var target: Dictionary[StringName, float] = {}
+	# Check if a line with cues is playing
+	if time >= 0.0:
+		var shape: StringName = shape_at(time)
+		if shape != &"":
+			target[shape] = 1.0
+	else:
+		target[&"jawOpen"] = level
+	# Smile or frown
+	if mood > 0.0:
+		target[&"mouthSmile"] = mood
+	elif mood < 0.0:
+		target[&"mouthFrown"] = -mood
+	# Keep the held shape on
+	if hold != &"":
+		target[hold] = 1.0
+	return target
+
+
+## Sets every face mesh's keys to the current weights.
+func apply() -> void:
+	for slot: int in meshes.size():
+		# Skip a mesh freed since _process last tidied the list
+		if not is_instance_valid(meshes[slot]):
+			continue
+		var mesh: MeshInstance3D = meshes[slot]
+		for shape: StringName in SHAPES:
+			var index: int = mesh.find_blend_shape_by_name(shape)
+			if index != -1:
+				mesh.set_blend_shape_value(index, weights.get(shape, 0.0))
+
+
+## Takes the face of a model put on: every mesh under node with the face keys. Anything without a face leaves
+## the current one alone, so this can be connected to child_entered_tree on the character's root.
+func find_face_in(node: Node) -> void:
+	var found: Array[MeshInstance3D] = find_face_meshes(node)
+	if not found.is_empty():
+		meshes = found
+
+
+## Makes the listen_bus if the project has none of that name, and gives it a spectrum analyzer if it has none,
+## so the loudness can be read without editing the project's bus layout.
+func ensure_bus() -> void:
+	# Check if listening is wanted at all
+	if listen_bus == &"":
+		return
+	var bus: int = AudioServer.get_bus_index(listen_bus)
+	# Make the bus, sending to Master
+	if bus == -1:
+		AudioServer.add_bus()
+		bus = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(bus, listen_bus)
+		AudioServer.set_bus_send(bus, &"Master")
+	# Give it an analyzer
+	if _analyzer() == null:
+		AudioServer.add_bus_effect(bus, AudioEffectSpectrumAnalyzer.new())
+
+
+## The listen_bus's first working spectrum analyzer, or null.
+func _analyzer() -> AudioEffectSpectrumAnalyzerInstance:
+	var bus: int = AudioServer.get_bus_index(listen_bus) if listen_bus != &"" else -1
+	if bus < 0:
+		return null
+	for effect: int in AudioServer.get_bus_effect_count(bus):
+		if AudioServer.get_bus_effect(bus, effect) is AudioEffectSpectrumAnalyzer and AudioServer.is_bus_effect_enabled(bus, effect):
+			return AudioServer.get_bus_effect_instance(bus, effect)
+	return null
+
+
+## Every mesh under root that has the face keys.
+static func find_face_meshes(root: Node) -> Array[MeshInstance3D]:
+	var found: Array[MeshInstance3D] = []
+	# Check there is somewhere to look
+	if not is_instance_valid(root):
+		return found
+	var candidates: Array[Node] = root.find_children("*", "MeshInstance3D", true, false)
+	# The root itself may be the mesh
+	if root is MeshInstance3D:
+		candidates.push_front(root)
+	for node: Node in candidates:
+		var mesh: MeshInstance3D = node
+		if mesh.mesh and mesh.find_blend_shape_by_name(&"jawOpen") != -1:
+			found.append(mesh)
+	return found

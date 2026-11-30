@@ -1,0 +1,42 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="Talking Heads"
+config/version="1.0.0"
+config/icon="res://icon.svg"
+run/main_scene="res://addons/talking_heads/scenes/demo/demo.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=800
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/talking_heads/plugin.cfg")
+
+[importer_defaults]
+
+texture={
+&"compress/mode": 0,
+&"detect_3d/compress_to": 1,
+&"process/size_limit": 0
+}
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+
+[rendering]
+
+rendering_device/driver.windows="d3d12"

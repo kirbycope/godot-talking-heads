@@ -1,0 +1,9 @@
+{
+  "gut": {
+    "commit": "aeb5d4f3f7f0a6c9b5e178876d6c99b791fda605",
+    "pulled": "2026-11-30T02:50:19Z",
+    "ref": "v9.7.1",
+    "repo": "https://github.com/bitwes/Gut.git",
+    "subject": "Version bump, documentation for 9.7.1 release (#847)"
+  }
+}

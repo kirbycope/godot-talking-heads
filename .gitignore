@@ -1,0 +1,17 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+.DS_Store
+test-results/
+.mcp/
+
+# Python bytecode caches from the scripts in tools/
+__pycache__/
+*.pyc
+
+# Fetched by tools/pull_addons.py, never committed here.
+.addon_cache/
+addons/gut/
+
+# Watchdog run logs
+/watchdog/

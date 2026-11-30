@@ -1,0 +1,137 @@
+"""Builds assets/demo_head.glb, the demo's talking head, with every shape key TalkingHead moves.
+
+Run with Blender 5.2 from the repository root:
+    blender -b --python addons/talking_heads/tools/make_demo_head.py
+
+An egg-shaped head with two eyes and a cartoon mouth. The mouth is a flat disc laid on the face, and each
+shape key is a new outline for it: how wide, how open, how far the corners curl up or down. That is enough
+to show every key plainly without a rigged face, and it is made here, so the demo carries nobody else's model.
+"""
+import bpy, bmesh, math, os
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'demo_head.glb')
+HEAD = (0.25, 0.23, 0.28)   # the head's radii across, front to back, and up, in metres
+MOUTH_Z = -0.09             # the middle of the mouth, below the head's centre
+RING = 48                   # points around the mouth's outline
+RINGS = 6                   # rings from the middle of the mouth out to its outline
+
+# Each mouth: (half width, half height, corner curl). The rest pose is a thin closed line.
+REST = (0.075, 0.004, 0.0)
+MOUTHS = {
+    'viseme_PP': (0.07, 0.0015, 0.0),
+    'viseme_FF': (0.075, 0.014, 0.0),
+    'viseme_TH': (0.075, 0.022, 0.0),
+    'viseme_DD': (0.08, 0.03, 0.0),
+    'viseme_kk': (0.085, 0.034, 0.0),
+    'viseme_CH': (0.055, 0.03, 0.0),
+    'viseme_SS': (0.095, 0.015, 0.0),
+    'viseme_nn': (0.075, 0.022, 0.0),
+    'viseme_RR': (0.05, 0.038, 0.0),
+    'viseme_aa': (0.075, 0.07, 0.0),
+    'viseme_E': (0.1, 0.034, 0.0),
+    'viseme_I': (0.09, 0.022, 0.0),
+    'viseme_O': (0.05, 0.058, 0.0),
+    'viseme_U': (0.032, 0.034, 0.0),
+    'jawOpen': (0.072, 0.08, 0.0),
+    'mouthSmile': (0.095, 0.01, 1.0),
+    'mouthFrown': (0.075, 0.008, -1.0),
+    'mouthPucker': (0.03, 0.024, 0.0),
+}
+
+
+def on_face(x: float, z: float, lift: float = 0.006):
+    """The point on the front of the head above (x, z), raised a little off it, in Blender's axes (front is -y)."""
+    rx, ry, rz = HEAD
+    inside = max(0.0, 1.0 - (x / rx) ** 2 - (z / rz) ** 2)
+    return (x, -ry * math.sqrt(inside) - lift, z)
+
+
+def outline(width: float, height: float, curl: float) -> list:
+    """The points of the mouth for one shape: its centre, then RINGS rings out to the outline. Each point is laid
+    on the face, so a wide mouth follows the head's curve instead of cutting under it."""
+    points = []
+    for ring in range(RINGS + 1):
+        f = ring / RINGS
+        for i in range(RING if ring else 1):
+            t = 2.0 * math.pi * i / RING
+            x = f * width * math.cos(t)
+            # The lower lip drops further than the upper lifts, as a jaw would take it
+            z = f * height * math.sin(t) * (1.0 if math.sin(t) > 0 else 1.4)
+            # A smile curls the corners up and the middle down; a frown the other way
+            z += curl * 0.022 * ((x / width) ** 2 - 0.35)
+            points.append(on_face(x, MOUTH_Z + z))
+    return points
+
+
+def mouth_faces() -> list:
+    """A fan from the centre to the first ring, then quads between each ring and the next."""
+    faces = [(0, 1 + i, 1 + (i + 1) % RING) for i in range(RING)]
+    for ring in range(1, RINGS):
+        inner, outer = 1 + (ring - 1) * RING, 1 + ring * RING
+        for i in range(RING):
+            j = (i + 1) % RING
+            faces.append((inner + i, outer + i, outer + j, inner + j))
+    return faces
+
+
+def material(name: str, colour: tuple):
+    mat = bpy.data.materials.new(name)  # colours are linear, as Blender stores them
+    mat.diffuse_color = colour
+    node = mat.node_tree.nodes.get('Principled BSDF') if mat.node_tree else None
+    if node:
+        node.inputs['Base Color'].default_value = colour
+        node.inputs['Roughness'].default_value = 0.6
+    return mat
+
+
+def ellipsoid(name: str, radii: tuple, at: tuple, mat):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.0, location=at)
+    obj = bpy.context.active_object
+    obj.name = name
+    obj.scale = radii
+    bpy.ops.object.transform_apply(scale=True)
+    bpy.ops.object.shade_smooth()
+    obj.data.materials.append(mat)
+    return obj
+
+
+def main() -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    skin = material('Skin', (0.88, 0.42, 0.12, 1.0))
+    white = material('EyeWhite', (0.95, 0.95, 0.95, 1.0))
+    pupil = material('Pupil', (0.05, 0.05, 0.06, 1.0))
+    mouth_mat = material('Mouth', (0.16, 0.012, 0.025, 1.0))
+    ellipsoid('Head', HEAD, (0, 0, 0), skin)
+    for side in (-1, 1):
+        x = side * 0.085
+        eye = on_face(x, 0.05, -0.01)
+        ellipsoid('Eye', (0.045, 0.03, 0.05), eye, white)
+        ellipsoid('Pupil', (0.022, 0.015, 0.026), (eye[0], eye[1] - 0.022, eye[2] - 0.004), pupil)
+    # The mouth: a fan of triangles from the centre to the ring, its rest pose the basis
+    me = bpy.data.meshes.new('Mouth')
+    rest = outline(*REST)
+    me.from_pydata(rest, [], mouth_faces())
+    me.update()
+    # A flat map across the mouth, so Godot can work out tangents for it
+    uv = me.uv_layers.new(name='UVMap')
+    for loop in me.loops:
+        co = rest[loop.vertex_index]
+        uv.data[loop.index].uv = (0.5 + co[0] / 0.2, 0.5 + (co[2] - MOUTH_Z) / 0.2)
+    mouth = bpy.data.objects.new('Mouth', me)
+    bpy.context.scene.collection.objects.link(mouth)
+    me.materials.append(mouth_mat)
+    # Face the front: the fan's normals point out of the head, toward -y
+    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); bm.normal_update()
+    if bm.faces[0].normal.y > 0:
+        bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+    bm.to_mesh(me); bm.free()
+    mouth.shape_key_add(name='Basis', from_mix=False)
+    for name, shape in MOUTHS.items():
+        key = mouth.shape_key_add(name=name, from_mix=False)
+        for i, p in enumerate(outline(*shape)):
+            key.data[i].co = p
+    bpy.ops.export_scene.gltf(filepath=os.path.normpath(OUT), export_format='GLB', export_morph=True)
+    print('WROTE', os.path.normpath(OUT))
+
+
+main()
