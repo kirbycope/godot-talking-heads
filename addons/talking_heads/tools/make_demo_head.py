@@ -3,9 +3,10 @@
 Run with Blender 5.2 from the repository root:
     blender -b --python addons/talking_heads/tools/make_demo_head.py
 
-An egg-shaped head with two eyes and a cartoon mouth. The mouth is a flat disc laid on the face, and each
+An egg-shaped head with two eyes, two eyelids and a cartoon mouth. The mouth is a flat disc laid on the face, and each
 shape key is a new outline for it: how wide, how open, how far the corners curl up or down. That is enough
 to show every key plainly without a rigged face, and it is made here, so the demo carries nobody else's model.
+Each eyelid is a cap of skin over the top of its eye that sweeps down over the whole eye to blink.
 """
 import bpy, bmesh, math, os
 
@@ -13,6 +14,11 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', '
 HEAD = (0.25, 0.23, 0.28)   # the head's radii across, front to back, and up, in metres
 MOUTH_Z = -0.09             # the middle of the mouth, below the head's centre
 RING = 48                   # points around the mouth's outline
+EYE = (0.045, 0.03, 0.05)   # an eye's radii across, front to back, and up
+LID_SCALE = 1.32            # an eyelid sits this far out from its eye, so it clears the eye and the pupil all the way down
+LID_OPEN = 40.0             # degrees down from the top of the eye that an open lid covers
+LID_SHUT = 165.0            # and a shut one
+LID_RINGS, LID_SEGMENTS = 10, 32
 RINGS = 6                   # rings from the middle of the mouth out to its outline
 
 # Each mouth: (half width, half height, corner curl). The rest pose is a thin closed line.
@@ -74,6 +80,31 @@ def mouth_faces() -> list:
     return faces
 
 
+def eyelid_points(centre: tuple, cover: float) -> list:
+    """An eyelid covering its eye from the top down to cover degrees: the top point, then rings of points."""
+    rx, ry, rz = (r * LID_SCALE for r in EYE)
+    points = [(centre[0], centre[1], centre[2] + rz)]
+    for ring in range(1, LID_RINGS + 1):
+        polar = math.radians(cover * ring / LID_RINGS)
+        for i in range(LID_SEGMENTS):
+            around = 2.0 * math.pi * i / LID_SEGMENTS
+            points.append((centre[0] + rx * math.sin(polar) * math.cos(around),
+                           centre[1] + ry * math.sin(polar) * math.sin(around),
+                           centre[2] + rz * math.cos(polar)))
+    return points
+
+
+def eyelid_faces(first: int) -> list:
+    """A fan from the top point to the first ring, then quads between rings, numbered from first."""
+    faces = [(first, first + 1 + (i + 1) % LID_SEGMENTS, first + 1 + i) for i in range(LID_SEGMENTS)]
+    for ring in range(1, LID_RINGS):
+        a, b = first + 1 + (ring - 1) * LID_SEGMENTS, first + 1 + ring * LID_SEGMENTS
+        for i in range(LID_SEGMENTS):
+            j = (i + 1) % LID_SEGMENTS
+            faces.append((a + i, a + j, b + j, b + i))
+    return faces
+
+
 def material(name: str, colour: tuple):
     mat = bpy.data.materials.new(name)  # colours are linear, as Blender stores them
     mat.diffuse_color = colour
@@ -102,11 +133,35 @@ def main() -> None:
     pupil = material('Pupil', (0.05, 0.05, 0.06, 1.0))
     mouth_mat = material('Mouth', (0.16, 0.012, 0.025, 1.0))
     ellipsoid('Head', HEAD, (0, 0, 0), skin)
+    centres = {}
     for side in (-1, 1):
         x = side * 0.085
         eye = on_face(x, 0.05, -0.01)
-        ellipsoid('Eye', (0.045, 0.03, 0.05), eye, white)
+        centres[side] = eye
+        ellipsoid('Eye', EYE, eye, white)
         ellipsoid('Pupil', (0.022, 0.015, 0.026), (eye[0], eye[1] - 0.022, eye[2] - 0.004), pupil)
+    # The eyelids: one mesh, both lids, a blink key for each. The character's left eye is on +x.
+    lid_points = eyelid_points(centres[1], LID_OPEN) + eyelid_points(centres[-1], LID_OPEN)
+    half = len(lid_points) // 2
+    lids_me = bpy.data.meshes.new('Eyelids')
+    lids_me.from_pydata(lid_points, [], eyelid_faces(0) + eyelid_faces(half))
+    for poly in lids_me.polygons:
+        poly.use_smooth = True
+    lids_me.update()
+    lids_uv = lids_me.uv_layers.new(name='UVMap')
+    for loop in lids_me.loops:
+        lx, _, lz = lid_points[loop.vertex_index]
+        lids_uv.data[loop.index].uv = (0.5 + lx, 0.5 + lz)
+    lids = bpy.data.objects.new('Eyelids', lids_me)
+    bpy.context.scene.collection.objects.link(lids)
+    lids_me.materials.append(skin)
+    lids.shape_key_add(name='Basis', from_mix=False)
+    for name, side in (('eyeBlinkLeft', 1), ('eyeBlinkRight', -1)):
+        key = lids.shape_key_add(name=name, from_mix=False)
+        shut = eyelid_points(centres[side], LID_SHUT)
+        start = 0 if side == 1 else half
+        for i, p in enumerate(shut):
+            key.data[start + i].co = p
     # The mouth: a fan of triangles from the centre to the ring, its rest pose the basis
     me = bpy.data.meshes.new('Mouth')
     rest = outline(*REST)

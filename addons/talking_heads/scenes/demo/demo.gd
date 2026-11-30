@@ -1,6 +1,6 @@
 extends Node3D
-## The Talking Heads demo: a head that says a line with its mouth shapes, babbles by loudness, smiles, frowns
-## and holds any one shape. Its voice is a beeping hum made here from the cues, so the demo needs no
+## The Talking Heads demo: a head that says a line with its mouth shapes, babbles by loudness, smiles, frowns,
+## blinks and holds any one shape. Its voice is a beeping hum made here from the cues, so the demo needs no
 ## recording; a game says real lines the same way.
 
 ## Rhubarb Lip Sync's cues for the line, in the TSV it writes: a time in seconds, a tab, a mouth shape.
@@ -31,6 +31,11 @@ func _on_say_pressed() -> void:
 ## Babbles with no cues: the jaw follows how loud the voice is.
 func _on_babble_pressed() -> void:
 	head.say(babble(2.5))
+
+
+## Blinks now.
+func _on_blink_pressed() -> void:
+	head.blink()
 
 
 ## Smiles above zero, frowns below.

@@ -7,16 +7,16 @@ const DEMO: PackedScene = preload("res://addons/talking_heads/scenes/demo/demo.t
 func test_the_demo_head_has_every_key() -> void:
 	var model: Node = (load("res://addons/talking_heads/assets/demo_head.glb") as PackedScene).instantiate()
 	var faces: Array[MeshInstance3D] = TalkingHead.find_face_meshes(model)
-	assert_eq(faces.size(), 1, "the mouth")
+	assert_eq(faces.size(), 2, "the mouth and the eyelids")
 	for shape: StringName in TalkingHead.SHAPES:
-		assert_ne(faces[0].find_blend_shape_by_name(shape), -1, "has %s" % shape)
+		assert_true(faces.any(func(mesh: MeshInstance3D) -> bool: return mesh.find_blend_shape_by_name(shape) != -1), "has %s" % shape)
 	model.free()
 
 
 func test_the_demo_finds_its_head() -> void:
 	var demo: Node3D = add_child_autofree(DEMO.instantiate())
 	var talker: TalkingHead = demo.get_node("TalkingHead")
-	assert_eq(talker.meshes.size(), 1)
+	assert_eq(talker.meshes.size(), 2)
 	assert_eq(talker.voice, demo.get_node("Voice"))
 	assert_eq(talker.voice.bus, talker.listen_bus, "the voice plays where the head listens")
 
@@ -36,6 +36,8 @@ func test_the_controls_reach_the_head() -> void:
 	assert_not_null(talker.voice.stream)
 	(demo.get_node("UI/Panel/Rows/Babble") as Button).pressed.emit()
 	assert_eq(talker.cue_times.size(), 0, "babble has none")
+	(demo.get_node("UI/Panel/Rows/Blink") as Button).pressed.emit()
+	assert_eq(talker.blink_time, 0.0, "blink starts one")
 
 
 func test_the_made_up_voice_lasts_as_long_as_the_line() -> void:

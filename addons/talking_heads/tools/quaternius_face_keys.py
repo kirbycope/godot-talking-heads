@@ -10,11 +10,13 @@ them a sealed cavity runs back into the head, so the mesh is closed with the mou
 lips opens it. Each shape is a sum of a few deformations measured from that mouth: a jaw rotation, the
 corners pulled out or in, the lips pushed forward, the corners lifted. The lips and the cavity are found
 on the mesh; how far the lips run to each side is written down per body in MOUTHS, measured on the kit's
-November 2026 release. A GLB that already has the keys is left alone, and nothing else in the file changes.
+November 2026 release. Closing the eyes is measured the same way, from each eye's socket. A GLB that already has some of the keys
+gains only the ones it lacks, and nothing else in the file changes.
 """
 import bpy, sys, math, heapq, json, struct
 from collections import deque
 from mathutils import Vector, Matrix, kdtree
+from mathutils.bvhtree import BVHTree
 
 # The keys, in the order they are added. Oculus/Meta's viseme set (the names Ready Player Me, VRM tools
 # and most lip sync libraries use; viseme_sil is the rest pose, so it is the basis) plus a few expressions.
@@ -59,6 +61,11 @@ MOUTHS = {
     'Dragonborn_Male_Body': (0.058, 0.10),
 }
 LIP_REACH = 0.03     # the lip shapes fade out this far from the line between the corners, at most
+# The blinks, by the eye each one closes: the character's left eye is on +x (as thigh_l is), its right on -x.
+BLINKS = {'eyeBlinkLeft': 1.0, 'eyeBlinkRight': -1.0}
+BLINK_MEET = 0.3     # closed lids meet this far from the lower lid's edge toward the upper's
+BLINK_OVERLAP = 0.12  # and each closing lid goes this much of the opening's height past where they meet
+BLINK_GAP = 0.08     # a closing lid keeps this many eyeball radii clear of the eyeball
 JAW_OPEN = 0.8       # a fully open jaw drops the lower lip this many mouth half-widths
 HINGE_REACH = 2.8    # the hinge sits at least this many mouth half-widths behind the lips (or at the cavity's back)
 
@@ -239,42 +246,147 @@ def deformations(m: dict, co: list, hw: list, lower: list) -> dict:
     return out
 
 
-def add_shape_keys(body) -> list:
-    """Adds the keys to the body and to every other mesh on the head that the jaw or lips move (a beard,
-    hair hanging by the mouth), so they open together. Returns the names of the meshes given keys."""
-    m = measure_mouth(body)
-    done = []
-    for obj in [body] + [o for o in bpy.data.objects if o.type == 'MESH' and o is not body]:
-        if obj.vertex_groups.get('Head') is None:
+def eye_blink(body, side: float) -> list:
+    """Per-vertex offsets on the body that close the eye on one side (+1 the character's left, -1 its right).
+
+    Every head in the kit has the same eye: a separate eyeball in a socket whose opening is a rim of 16
+    vertices, all joined to one point behind the eyeball. The rim's two outermost vertices are the corners of
+    the eye; the rest are the upper and lower lid's edges. Closing turns each lid about the eyeball's centre,
+    the way a lid slides over an eye, about the line through the eye's corners, the upper most of the way
+    down and the lower a little up, to meet
+    BLINK_MEET of the way up the opening. The lid skin around the opening follows, less the further it is
+    from the edge. Wherever the eyeball bulges past a lid's edge, the closing lid is pushed out to clear it."""
+    eyes = next(o for o in bpy.data.objects if o.type == 'MESH' and o.name.endswith('_Eyes'))
+    if eyes.matrix_world != body.matrix_world:
+        raise RuntimeError(f'{eyes.name} is not in the same space as {body.name}')
+    ball = [v.co for v in eyes.data.vertices if v.co.x * side > 0]
+    c = sum(ball, Vector()) / len(ball)
+    r = max((p - c).length for p in ball)
+    bvh = BVHTree.FromObject(eyes, bpy.context.evaluated_depsgraph_get())
+    co = [v.co.copy() for v in body.data.vertices]
+    nbr = [set() for _ in co]
+    for e in body.data.edges:
+        a, b = e.vertices
+        nbr[a].add(b)
+        nbr[b].add(a)
+    # The socket's back point is the vertex beside the eyeball that the whole rim joins
+    apex = max((i for i, p in enumerate(co) if (p - c).length < 1.2 * r), key=lambda i: len(nbr[i]))
+    rim = list(nbr[apex])
+    if len(rim) < 8:
+        raise RuntimeError(f'{body.name}: no eye socket found on side {side:+.0f}')
+    inner, outer = min(rim, key=lambda i: co[i].x), max(rim, key=lambda i: co[i].x)
+    # The eye's own frame. An eye can look partly sideways (the dragonborns' do), so the lids turn about the
+    # line through its corners, not the head's left-right axis: across runs corner to corner, ahead points out
+    # through the opening, and up is square to both, pointing up.
+    across = (co[outer] - co[inner]).normalized()
+    opening = sum((co[i] for i in rim), Vector()) / len(rim) - c
+    ahead = (opening - across * opening.dot(across)).normalized()
+    up = across.cross(ahead)
+    if up.z < 0.0:
+        across, up = -across, -up
+
+    def local(p: Vector) -> tuple:
+        d = p - c
+        return d.dot(across), d.dot(up), d.dot(ahead)
+
+    A, B = local(co[inner]), local(co[outer])
+    if A[0] > B[0]:
+        A, B = B, A
+
+    def corner_line(s: float) -> float:
+        return A[1] + (s - A[0]) / (B[0] - A[0]) * (B[1] - A[1])
+
+    upper = [i for i in rim if i not in (inner, outer) and local(co[i])[1] > corner_line(local(co[i])[0])]
+    lower = [i for i in rim if i not in (inner, outer) and local(co[i])[1] <= corner_line(local(co[i])[0])]
+
+    def edge(ids: list, s: float) -> float:
+        """The height of a lid's edge at s across the eye, between its vertices and the corners."""
+        pts = sorted([(A[0], A[1]), (B[0], B[1])] + [local(co[i])[:2] for i in ids])
+        for (s0, h0), (s1, h1) in zip(pts, pts[1:]):
+            if s0 <= s <= s1:
+                return h0 if s1 == s0 else h0 + (s - s0) / (s1 - s0) * (h1 - h0)
+        return pts[0][1] if s < pts[0][0] else pts[-1][1]
+
+    # How far each lid edge vertex turns, about the line across the eye, to reach the meeting line. Turning
+    # about `across` by a positive angle carries `ahead` toward `up`, so it raises.
+    turn = {}
+    for i in upper + lower:
+        s_, h, f = local(co[i])
+        gap = edge(upper, s_) - edge(lower, s_)
+        meet = edge(lower, s_) + BLINK_MEET * gap
+        # Each lid goes a little past the meeting line, so the zigzag where their edges meet leaves no gap
+        meet += -BLINK_OVERLAP * gap if i in upper else BLINK_OVERLAP * gap
+        reach = math.hypot(h, f)
+        turn[i] = math.asin(max(-1.0, min(1.0, meet / reach))) - math.atan2(h, f)
+    height = max(local(co[i])[1] for i in upper) - min(local(co[i])[1] for i in lower)
+    width = B[0] - A[0]
+    out = [Vector() for _ in co]
+    for i, p in enumerate(co):
+        s_, h, f = local(p)
+        # Leave the socket behind the eyeball, and everything away from the eye
+        if i == apex or f < -0.3 * r or not (A[0] - 0.3 * width <= s_ <= B[0] + 0.3 * width):
             continue
-        if obj.matrix_world != body.matrix_world:
-            raise RuntimeError(f'{obj.name} is not in the same space as {body.name}')
-        if obj is body:
-            co, hw, lower = m['co'], m['hw'], m['lower']
-        else:
-            co = [v.co.copy() for v in obj.data.vertices]
-            hw = head_weights(obj)
-            # No surface links another mesh to the lips, so it goes by position: below the plane between
-            # the lips and below the lips themselves (a snout's plane tilts up toward the back of the
-            # head, which would otherwise take the dragonborns' eyes with the jaw), blended over a few mm.
-            lower = [(1.0 - smoothstep(-0.003, 0.003, (c - m['F']).dot(m['n'])))
-                     * (1.0 - smoothstep(-0.003, 0.003, c.z - m['F'].z)) for c in co]
-        parts = deformations(m, co, hw, lower)
-        if obj is not body and max(v.length for part in parts.values() for v in part) < 1e-4:
+        lid = upper if h > corner_line(s_) else lower
+        nearest = min(lid, key=lambda k: (co[k] - p).length)
+        weight = 1.0 if i in turn else 1.0 - smoothstep(0.0, 1.2 * height, (co[nearest] - p).length)
+        if weight <= 0.0:
             continue
-        if obj.data.shape_keys is None:
-            obj.shape_key_add(name='Basis', from_mix=False)
-        basis = obj.data.shape_keys.reference_key
-        for name, mix in SHAPES.items():
-            key = obj.shape_key_add(name=name, from_mix=False)
-            for i, p in enumerate(basis.data):
-                off = Vector()
-                for part, amount in mix.items():
-                    off += parts[part][i] * amount
-                key.data[i].co = p.co + off
-            key.value = 0.0
-        done.append(obj.name)
-    return done
+        q = c + Matrix.Rotation(turn[nearest] * weight, 4, across) @ (p - c)
+        hit = bvh.ray_cast(c, (q - c).normalized())
+        if hit[0] is not None and (q - c).length < (hit[0] - c).length + BLINK_GAP * r:
+            q = c + (q - c).normalized() * ((hit[0] - c).length + BLINK_GAP * r)
+        out[i] = q - p
+    return out
+
+
+def add_shape_keys(body, names: list) -> dict:
+    """Adds the named keys: mouth shapes to the body and to every other mesh on the head that the jaw or lips
+    move (a beard, hair hanging by the mouth), so they open together, and blinks to the body. Returns the keys
+    added to each mesh, by the mesh's name."""
+    added = {}
+    mouth_names = [n for n in names if n in SHAPES]
+    if mouth_names:
+        m = measure_mouth(body)
+        for obj in [body] + [o for o in bpy.data.objects if o.type == 'MESH' and o is not body]:
+            if obj.vertex_groups.get('Head') is None:
+                continue
+            if obj.matrix_world != body.matrix_world:
+                raise RuntimeError(f'{obj.name} is not in the same space as {body.name}')
+            if obj is body:
+                co, hw, lower = m['co'], m['hw'], m['lower']
+            else:
+                co = [v.co.copy() for v in obj.data.vertices]
+                hw = head_weights(obj)
+                # No surface links another mesh to the lips, so it goes by position: below the plane between
+                # the lips and below the lips themselves (a snout's plane tilts up toward the back of the
+                # head, which would otherwise take the dragonborns' eyes with the jaw), blended over a few mm.
+                lower = [(1.0 - smoothstep(-0.003, 0.003, (c - m['F']).dot(m['n'])))
+                         * (1.0 - smoothstep(-0.003, 0.003, c.z - m['F'].z)) for c in co]
+            parts = deformations(m, co, hw, lower)
+            if obj is not body and max(v.length for part in parts.values() for v in part) < 1e-4:
+                continue
+            for name in mouth_names:
+                offsets = [Vector() for _ in co]
+                for part, amount in SHAPES[name].items():
+                    for i, v in enumerate(parts[part]):
+                        offsets[i] += v * amount
+                add_key(obj, name, offsets)
+            added[obj.name] = list(mouth_names)
+    for name in [n for n in names if n in BLINKS]:
+        add_key(body, name, eye_blink(body, BLINKS[name]))
+        added.setdefault(body.name, []).append(name)
+    return added
+
+
+def add_key(obj, name: str, offsets: list) -> None:
+    """A shape key on obj that moves each vertex by its offset from the rest pose."""
+    if obj.data.shape_keys is None:
+        obj.shape_key_add(name='Basis', from_mix=False)
+    basis = obj.data.shape_keys.reference_key
+    key = obj.shape_key_add(name=name, from_mix=False)
+    for i, p in enumerate(basis.data):
+        key.data[i].co = p.co + offsets[i]
+    key.value = 0.0
 
 
 def bodies() -> list:
@@ -317,15 +429,14 @@ def write_glb(path_: str, gltf: dict, binary: bytearray) -> None:
         f.write(struct.pack('<II', len(binary), 0x004E4942) + binary)
 
 
-def write_targets(path_: str, objs: list) -> None:
-    """Adds the objects' new shape keys to the GLB as morph targets, and changes nothing else in it.
+def write_targets(path_: str, added: dict) -> None:
+    """Adds the meshes' new shape keys, named in added by mesh, to the GLB as morph targets, and changes nothing else in it.
 
     Blender's exporter would rewrite the whole file: reorder the joints, re-encode the textures, and
     duplicate a material (and its textures) for every mesh without vertex colours, such as the
     dragonborns' tails. So the targets are written straight into the original instead, as sparse
     accessors holding position and normal offsets, the way the kit's own Size target is stored."""
     gltf, binary = read_glb(path_)
-    names = list(SHAPES)
 
     def add_view(raw: bytes) -> int:
         binary.extend(bytes(1) * (-len(binary) % 4))
@@ -347,7 +458,8 @@ def write_targets(path_: str, objs: list) -> None:
         gltf['accessors'].append(acc)
         return len(gltf['accessors']) - 1
 
-    for obj in objs:
+    for obj_name, names in added.items():
+        obj = bpy.data.objects[obj_name]
         mesh = next(m for m in gltf['meshes'] if m['name'] == obj.data.name or m['name'] == obj.name)
         keys = obj.data.shape_keys.key_blocks
         basis_n = keys[0].normals_vertex_get()
@@ -385,15 +497,22 @@ def write_targets(path_: str, objs: list) -> None:
 
 
 def process(path_: str) -> None:
+    """Adds whichever of the keys the GLB's body does not have yet, so a file keyed before blinks existed
+    gains just the blinks."""
     gltf, _ = read_glb(path_)
-    if any('viseme_aa' in m.get('extras', {}).get('targetNames', []) for m in gltf['meshes']):
-        print(f'SKIP {path_}: already has face shape keys')
+    have = set()
+    for m in gltf['meshes']:
+        if m['name'].endswith('_Body'):
+            have.update(m.get('extras', {}).get('targetNames', []))
+    wanted = [n for n in list(SHAPES) + list(BLINKS) if n not in have]
+    if not wanted:
+        print(f'SKIP {path_}: already has every face shape key')
         return
     load(path_)
     for o in bodies():
-        done = add_shape_keys(o)
-        write_targets(path_, [bpy.data.objects[name] for name in done])
-        print(f'DONE {len(SHAPES)} face shape keys on {", ".join(done)}')
+        added = add_shape_keys(o, wanted)
+        write_targets(path_, added)
+        print('DONE ' + '; '.join(f'{len(n)} keys on {mesh}' for mesh, n in added.items()))
 
 
 if __name__ == '__main__':

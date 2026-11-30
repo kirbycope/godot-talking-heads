@@ -54,7 +54,7 @@ voice = NodePath("../Voice")
 offset_left = 24.0
 offset_top = 24.0
 offset_right = 344.0
-offset_bottom = 400.0
+offset_bottom = 460.0
 
 [node name="Rows" type="VBoxContainer" parent="UI/Panel"]
 layout_mode = 2
@@ -68,7 +68,7 @@ text = "Talking Heads"
 [node name="About" type="Label" parent="UI/Panel/Rows"]
 custom_minimum_size = Vector2(296, 0)
 layout_mode = 2
-text = "Say a line moves the mouth through Rhubarb Lip Sync's cues. Babble has no cues, so the jaw follows the loudness."
+text = "Say a line moves the mouth through Rhubarb Lip Sync's cues. Babble has no cues, so the jaw follows the loudness. It blinks by itself every few seconds."
 autowrap_mode = 3
 
 [node name="Say" type="Button" parent="UI/Panel/Rows"]
@@ -78,6 +78,10 @@ text = "Say a line (cues)"
 [node name="Babble" type="Button" parent="UI/Panel/Rows"]
 layout_mode = 2
 text = "Babble (loudness)"
+
+[node name="Blink" type="Button" parent="UI/Panel/Rows"]
+layout_mode = 2
+text = "Blink"
 
 [node name="MoodLabel" type="Label" parent="UI/Panel/Rows"]
 layout_mode = 2
@@ -98,5 +102,6 @@ layout_mode = 2
 
 [connection signal="pressed" from="UI/Panel/Rows/Say" to="." method="_on_say_pressed"]
 [connection signal="pressed" from="UI/Panel/Rows/Babble" to="." method="_on_babble_pressed"]
+[connection signal="pressed" from="UI/Panel/Rows/Blink" to="." method="_on_blink_pressed"]
 [connection signal="value_changed" from="UI/Panel/Rows/Mood" to="." method="_on_mood_value_changed"]
 [connection signal="item_selected" from="UI/Panel/Rows/Hold" to="." method="_on_hold_item_selected"]

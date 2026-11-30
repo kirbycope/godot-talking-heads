@@ -5,7 +5,8 @@
 Lip sync and expressions for Godot 4.8. A `TalkingHead` node moves a character's mouth with its shape keys
 (blend shapes, in Godot): in time with a recorded line, from the mouth shapes
 [Rhubarb Lip Sync](https://github.com/DanielSWolf/rhubarb-lip-sync) works out for it, or with how loud the
-voice is when there is nothing prepared. A smile or frown goes on top, and any one shape can be held.
+voice is when there is nothing prepared. A smile or frown goes on top, any one shape can be held, and the eyes
+blink by themselves every few seconds.
 
 It is a script, not an animation. You call `say()` and it sets the shape keys every frame.
 
@@ -14,8 +15,9 @@ It is a script, not an animation. You call `say()` and it sets the shape keys ev
 The demo runs in a browser at <https://timothycope.com/godot-talking-heads/>. A GitHub Action exports it on every
 push to `main` and hands it straight to Pages, so the export itself is never committed.
 
-**Say a line** plays a line with its cues, **Babble** plays one without, the **Mood** slider smiles and frowns,
-and **Hold a shape** keeps any one of the shapes on. The voice is a hum the demo makes from the cues, so it needs
+**Say a line** plays a line with its cues, **Babble** plays one without, **Blink** blinks, the **Mood** slider
+smiles and frowns, and **Hold a shape** keeps any one of the shapes on (`eyeBlinkLeft` is a wink). The head also
+blinks by itself. The voice is a hum the demo makes from the cues, so it needs
 no recording.
 
 ## Installing
@@ -31,15 +33,16 @@ Enabling the plugin only puts **TalkingHead** in the Create New Node dialog; the
 
 ## What a model needs
 
-Shape keys with these names, on any mesh of the character. A mesh only counts if it has `jawOpen`.
+Shape keys with these names, on any mesh of the character. Every mesh with any of them is driven.
 
 | Keys | What they are |
 | --- | --- |
 | `viseme_PP`, `viseme_FF`, `viseme_TH`, `viseme_DD`, `viseme_kk`, `viseme_CH`, `viseme_SS`, `viseme_nn`, `viseme_RR`, `viseme_aa`, `viseme_E`, `viseme_I`, `viseme_O`, `viseme_U` | Mouth shapes for speech: the Oculus/Meta viseme set many avatar and lip sync tools use. Its rest pose, `viseme_sil`, is the mesh itself. |
 | `jawOpen`, `mouthSmile`, `mouthFrown`, `mouthPucker` | Expressions. |
+| `eyeBlinkLeft`, `eyeBlinkRight` | Each eye closed: the character's own left and right, under the ARKit names. |
 
-A missing key is skipped, so a model with fewer still works for the ones it has. Every mesh with `jawOpen` is
-driven, so a beard or a separate mouth mesh moves with the face when it carries the same keys.
+A missing key is skipped, so a model with fewer still works for the ones it has. A beard, a separate mouth or
+separate eyelids move with the face when they carry the keys that move them.
 
 For the Quaternius Fantasy Races Kit, which has none, `tools/quaternius_face_keys.py` adds them; see below.
 
@@ -90,6 +93,13 @@ be added to the bus layout.
 `head.mood = 1.0` smiles, `-1.0` frowns, `0.0` is neutral. `head.hold = &"mouthPucker"` keeps that shape on
 until it is set back to `&""`. Both show in the editor too, and both sit on top of the talking.
 
+### Blinking
+
+While the game runs (not in the editor) the head blinks every `blink_every` seconds, picked at random between
+its two values, each blink taking `blink_length`. `head.blink()` blinks now; `blinks = false` stops it blinking
+by itself. A blink closes the eyes over anything held, so `hold = &"eyeBlinkLeft"` is a wink that still blinks
+the other eye.
+
 ### Animating the keys yourself
 
 The shape keys are ordinary properties, so an `AnimationPlayer` can key them with a **Blend Shape** track on the
@@ -105,11 +115,15 @@ mesh, for a cutscene or an emote. Leave the TalkingHead out of that character, o
 | `hold` | blank | A shape kept on at full strength. |
 | `speed` | `25.0` | How quickly the mouth reaches each new shape. |
 | `quiet_db`, `loud_db` | `-45`, `-12` | The loudness at which the jaw is shut and fully open. |
+| `blinks` | `true` | Blinks by itself while the game runs. |
+| `blink_every` | `(2, 6)` | The shortest and longest wait between blinks, in seconds. |
+| `blink_length` | `0.15` | How long a blink takes, in seconds. |
 
 ## Multiplayer
 
 Each peer moves its own copy of a face from the audio it plays, so a line said on every peer moves the mouth on
-every peer. `mood` and `hold` are not synced; set them on each peer, for example from an RPC.
+every peer. `mood` and `hold` are not synced; set them on each peer, for example from an RPC. Each peer blinks
+on its own random timing, which nobody can tell apart from blinking together.
 
 ## Quaternius Fantasy Races Kit
 
@@ -124,7 +138,9 @@ blender -b --python addons/talking_heads/tools/quaternius_face_keys.py -- "Chara
 
 The heads already have a mouth, with the lips meeting at the front and a sealed cavity behind them, so the script
 opens it with a jaw turning on a hinge, and builds the other shapes from the corners moving and the lips pushing
-forward. A beard or hair by the mouth gets the same keys. The shapes are added to the GLB as morph targets and
+forward. A beard or hair by the mouth gets the same keys. Every eye sits in a socket with the same rim of vertices,
+so the script closes it by turning each lid about the line through the eye's corners, over the eyeball, until the
+lids meet. A GLB that already has some of the keys gains only the ones it lacks. The shapes are added to the GLB as morph targets and
 nothing else in the file changes. How far each body's lips run is measured in the script's `MOUTHS` table, for
 the kit's November 2026 release; a newer release may need it measured again. `--report` prints what it found and
 changes nothing.
@@ -133,7 +149,7 @@ changes nothing.
 
 | File | What it is | What uses it |
 | --- | --- | --- |
-| `assets/demo_head.glb` | The demo's head: a head, eyes and a mouth mesh with every key. Made by `tools/make_demo_head.py`; run that with Blender 5.2 to change it. | `scenes/demo/demo.tscn`, and the tests. |
+| `assets/demo_head.glb` | The demo's head: a head, eyes, a mouth mesh with the mouth keys and an eyelid mesh with the blinks. Made by `tools/make_demo_head.py`; run that with Blender 5.2 to change it. | `scenes/demo/demo.tscn`, and the tests. |
 
 It is an example only. A game brings its own characters.
 
