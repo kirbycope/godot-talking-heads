@@ -174,9 +174,12 @@ blender -b --python addons/talking_heads/tools/quaternius_face_keys.py -- "Chara
 
 The heads already have a mouth, with the lips meeting at the front and a sealed cavity behind them, so the script
 opens it with a jaw turning on a hinge, and builds the other shapes from the corners moving and the lips pushing
-forward. A beard or hair by the mouth gets the same keys. Every eye sits in a socket with the same rim of vertices,
+forward. A beard or hair by the mouth gets the same keys. Teeth modelled as separate pieces, the orcs' tusks,
+belong to whichever jaw their buried root sits in: the lower one's turn with the jaw as one rigid piece, and no lip
+shape moves them, so the lips slide over them. Every eye sits in a socket with the same rim of vertices,
 so the script closes it by turning each lid about the line through the eye's corners, over the eyeball, until the
-lids meet. A GLB that already has some of the keys gains only the ones it lacks. The shapes are added to the GLB as morph targets and
+lids meet. A GLB that already has some of the keys gains only the ones it lacks, so to re-key one after the script changes,
+run it on the kit's original GLB rather than on a keyed one. The shapes are added to the GLB as morph targets and
 nothing else in the file changes. How far each body's lips run is measured in the script's `MOUTHS` table, for
 the kit's November 2026 release; a newer release may need it measured again. `--report` prints what it found and
 changes nothing.

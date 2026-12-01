@@ -183,19 +183,48 @@ def measure_mouth(obj) -> dict:
     a_side, b_side = spread(a), spread(b)
     a_upper = co[a].z >= co[b].z if abs(co[a].z - co[b].z) > 1e-6 else         sum(co[j].z for j in nbr[a]) / len(nbr[a]) > sum(co[j].z for j in nbr[b]) / len(nbr[b])
     up_side, lo_side = (a_side, b_side) if a_upper else (b_side, a_side)
-    lower = [smoothstep(-0.002, 0.002, up_side[i] - lo_side[i]) for i in range(len(co))]
+    lower = [smoothstep(-0.002, 0.002, up_side[i] - lo_side[i]) if up_side[i] < math.inf else 0.0
+             for i in range(len(co))]
+    # Pieces the walk cannot reach, the orcs' tusks among them, are separate islands set into the gum. Each
+    # belongs wherever it is rooted and moves with that spot in one piece. The root is the island's vertex
+    # buried deepest under the rest of the head's surface, not merely the one nearest it: an orc female's
+    # tusk tips come closer to her upper lip than their roots are to the lower.
+    islands = []
+    loose = {i for i in range(len(co)) if up_side[i] == math.inf and hw[i] > 0.0}
+    surface = BVHTree.FromPolygons(co, [list(p.vertices) for p in me.polygons
+                                        if all(up_side[v] < math.inf for v in p.vertices)]) if loose else None
+
+    def depth_under(p: Vector) -> float:
+        """How far p lies under the connected surface, negative outside it."""
+        hit, normal, _, _ = surface.find_nearest(p)
+        return -(p - hit).dot(normal) if hit is not None else -math.inf
+    while loose:
+        island, q = [], deque([loose.pop()])
+        while q:
+            v = q.popleft()
+            island.append(v)
+            for w in nbr[v]:
+                if w in loose:
+                    loose.discard(w)
+                    q.append(w)
+        root = max(island, key=lambda i: depth_under(co[i]))
+        anchor = tree.find(co[root], filter=lambda j: up_side[j] < math.inf)[1]
+        for i in island:
+            lower[i] = lower[anchor]
+        islands.append((island, anchor))
     up_row, lo_row = (a, b) if a_upper else (b, a)
     if obj.name not in MOUTHS:
         raise RuntimeError(f'{obj.name}: no entry in MOUTHS. Measure where its lips end (see MOUTHS) and add it.')
     cw, hinge_reach = MOUTHS[obj.name]
     hinge = F + u * (hinge_reach if hinge_reach else max(depth, HINGE_REACH * cw))
     return dict(co=co, nbr=nbr, hw=hw, F=F, K=K, u=u, n=n, depth=depth, d=d, proj=proj, lower=lower,
-                cw=cw, hinge=hinge, rows=(up_row, lo_row))
+                cw=cw, hinge=hinge, rows=(up_row, lo_row), islands=islands)
 
 
-def deformations(m: dict, co: list, hw: list, lower: list) -> dict:
+def deformations(m: dict, co: list, hw: list, lower: list, islands: list = ()) -> dict:
     """Per-vertex offsets for each building block at full strength, for any mesh in the body's space,
-    given each vertex's Head weight and how far it belongs to the lower lip and jaw."""
+    given each vertex's Head weight and how far it belongs to the lower lip and jaw. Each island, a list of
+    vertices with the vertex it is rooted at, is a tooth: it turns rigidly with the jaw and ignores the lips."""
     F, u, n, cw, depth = m['F'], m['u'], m['n'], m['cw'], m['depth']
     d = [(c - F).dot(n) for c in co]
     proj = [(c - F).dot(u) for c in co]
@@ -243,6 +272,17 @@ def deformations(m: dict, co: list, hw: list, lower: list) -> dict:
         out['roll'][i] = (back * 0.12 * cw * lips + n * (0.05 * cw * lips * (1.0 if lower[i] > 0.5 else -1.0))) * mouth
         if lower[i] > 0.5:
             out['tuck'][i] = (back * 0.16 * cw * lips + n * 0.1 * cw * lips) * mouth
+    for island, anchor in islands:
+        # A tooth is part of the jawbone: it turns as far as the jaw does at its root, the whole piece, and
+        # the lips slide over it rather than carrying it.
+        c = co[anchor]
+        front = 1.0 - smoothstep(0.6 * reach, 1.0 * reach, proj[anchor])
+        w = hw[anchor] * front * lower[anchor] * (1.0 - smoothstep(cw, 2.2 * cw, abs(c.x)))
+        rot = Matrix.Rotation(jaw_angle * w, 4, 'X')
+        for i in island:
+            out['jaw'][i] = (hinge + rot @ (co[i] - hinge)) - co[i]
+            for part in ('wide', 'pucker', 'forward', 'smile', 'roll', 'tuck'):
+                out[part][i] = Vector()
     return out
 
 
@@ -362,7 +402,7 @@ def add_shape_keys(body, names: list) -> dict:
                 # head, which would otherwise take the dragonborns' eyes with the jaw), blended over a few mm.
                 lower = [(1.0 - smoothstep(-0.003, 0.003, (c - m['F']).dot(m['n'])))
                          * (1.0 - smoothstep(-0.003, 0.003, c.z - m['F'].z)) for c in co]
-            parts = deformations(m, co, hw, lower)
+            parts = deformations(m, co, hw, lower, m['islands'] if obj is body else ())
             if obj is not body and max(v.length for part in parts.values() for v in part) < 1e-4:
                 continue
             for name in mouth_names:
