@@ -11,7 +11,7 @@ Three outside works are named but not included:
   (`@mediapipe/tasks-vision` 1.2.3) and its face model, which `TalkingHeadMimic` has the browser load from
   jsDelivr and Google's model storage when the webcam starts.
 - The [Characters - Fantasy Races Kit](https://quaternius.itch.io/characters-fantasy-races-kit) by Quaternius
-  (Quaternius Asset License), the models `tools/quaternius_face_keys.py` works on. You buy it yourself; none of
+  (Quaternius Asset License), the models the [face keys script](https://gist.github.com/kirbycope/ee700ae5eac55fd286347dc3e8a4cf0d) works on. You buy it yourself; none of
   its files are here.
 
 The tests run on [GUT](https://github.com/bitwes/Gut) (MIT), fetched by `tools/pull_addons.py` and not committed.

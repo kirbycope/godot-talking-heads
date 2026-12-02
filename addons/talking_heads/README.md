@@ -45,7 +45,7 @@ Shape keys with these names, on any mesh of the character. Every mesh with any o
 A missing key is skipped, so a model with fewer still works for the ones it has. A beard, a separate mouth or
 separate eyelids move with the face when they carry the keys that move them.
 
-For the Quaternius Fantasy Races Kit, which has none, `tools/quaternius_face_keys.py` adds them; see below.
+For the Quaternius Fantasy Races Kit, which has none, [a Blender script](https://gist.github.com/kirbycope/ee700ae5eac55fd286347dc3e8a4cf0d) adds them; see below.
 
 ## Using it
 
@@ -163,26 +163,10 @@ on its own random timing, which nobody can tell apart from blinking together.
 
 ## Quaternius Fantasy Races Kit
 
-`tools/quaternius_face_keys.py` adds every key above to the
-[Characters - Fantasy Races Kit](https://quaternius.itch.io/characters-fantasy-races-kit) models. The kit's
-licence lets you use its models in games but not hand them out as assets, so the addon carries the script and not
-the models: buy the kit, put its GLBs in your project, and run it with Blender 5.2:
-
-```
-blender -b --python addons/talking_heads/tools/quaternius_face_keys.py -- "Characters - Fantasy Races Kit/Elf_Female.glb"
-```
-
-The heads already have a mouth, with the lips meeting at the front and a sealed cavity behind them, so the script
-opens it with a jaw turning on a hinge, and builds the other shapes from the corners moving and the lips pushing
-forward. A beard or hair by the mouth gets the same keys. Teeth modelled as separate pieces, the orcs' tusks,
-belong to whichever jaw their buried root sits in: the lower one's turn with the jaw as one rigid piece, and no lip
-shape moves them, so the lips slide over them. Every eye sits in a socket with the same rim of vertices,
-so the script closes it by turning each lid about the line through the eye's corners, over the eyeball, until the
-lids meet. A GLB that already has some of the keys gains only the ones it lacks, so to re-key one after the script changes,
-run it on the kit's original GLB rather than on a keyed one. The shapes are added to the GLB as morph targets and
-nothing else in the file changes. How far each body's lips run is measured in the script's `MOUTHS` table, for
-the kit's November 2026 release; a newer release may need it measured again. `--report` prints what it found and
-changes nothing.
+The [Characters - Fantasy Races Kit](https://quaternius.itch.io/characters-fantasy-races-kit) ships its
+characters with no face shapes. A Blender script that adds every key above to them, beards included, is a public
+gist: <https://gist.github.com/kirbycope/ee700ae5eac55fd286347dc3e8a4cf0d>. Its README says how to run it. The kit's licence lets you use its models in games but not hand them
+out as assets, so neither the script nor this addon carries them: buy the kit and run the script on your copy.
 
 ## Privacy
 
