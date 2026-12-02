@@ -10,8 +10,8 @@ them a sealed cavity runs back into the head, so the mesh is closed with the mou
 lips opens it. Each shape is a sum of a few deformations measured from that mouth: a jaw rotation, the
 corners pulled out or in, the lips pushed forward, the corners lifted. The lips and the cavity are found
 on the mesh; how far the lips run to each side is written down per body in MOUTHS, measured on the kit's
-November 2026 release. Closing the eyes is measured the same way, from each eye's socket. A GLB that already has some of the keys
-gains only the ones it lacks, and nothing else in the file changes.
+November 2026 release. Closing the eyes is measured the same way, from each eye's socket. A GLB that already
+has some of the keys gains only the ones it lacks, and nothing else in the file changes.
 """
 import bpy, sys, math, heapq, json, struct
 from collections import deque
@@ -181,7 +181,10 @@ def measure_mouth(obj) -> dict:
                     heapq.heappush(heap, (nd, w))
         return dist
     a_side, b_side = spread(a), spread(b)
-    a_upper = co[a].z >= co[b].z if abs(co[a].z - co[b].z) > 1e-6 else         sum(co[j].z for j in nbr[a]) / len(nbr[a]) > sum(co[j].z for j in nbr[b]) / len(nbr[b])
+    if abs(co[a].z - co[b].z) > 1e-6:
+        a_upper = co[a].z >= co[b].z
+    else:
+        a_upper = sum(co[j].z for j in nbr[a]) / len(nbr[a]) > sum(co[j].z for j in nbr[b]) / len(nbr[b])
     up_side, lo_side = (a_side, b_side) if a_upper else (b_side, a_side)
     lower = [smoothstep(-0.002, 0.002, up_side[i] - lo_side[i]) if up_side[i] < math.inf else 0.0
              for i in range(len(co))]
@@ -293,9 +296,8 @@ def eye_blink(body, side: float) -> list:
     vertices, all joined to one point behind the eyeball. The rim's two outermost vertices are the corners of
     the eye; the rest are the upper and lower lid's edges. Closing turns each lid about the eyeball's centre,
     the way a lid slides over an eye, about the line through the eye's corners, the upper most of the way
-    down and the lower a little up, to meet
-    BLINK_MEET of the way up the opening. The lid skin around the opening follows, less the further it is
-    from the edge. Wherever the eyeball bulges past a lid's edge, the closing lid is pushed out to clear it."""
+    down and the lower a little up, to meet BLINK_MEET of the way up the opening. The lid skin around the
+    opening follows, less the further it is from the edge. Wherever the eyeball bulges past a lid's edge, the closing lid is pushed out to clear it."""
     eyes = next(o for o in bpy.data.objects if o.type == 'MESH' and o.name.endswith('_Eyes'))
     if eyes.matrix_world != body.matrix_world:
         raise RuntimeError(f'{eyes.name} is not in the same space as {body.name}')
@@ -470,7 +472,8 @@ def write_glb(path_: str, gltf: dict, binary: bytearray) -> None:
 
 
 def write_targets(path_: str, added: dict) -> None:
-    """Adds the meshes' new shape keys, named in added by mesh, to the GLB as morph targets, and changes nothing else in it.
+    """Adds the meshes' new shape keys, named in added by mesh, to the GLB as morph targets, and changes
+    nothing else in it.
 
     Blender's exporter would rewrite the whole file: reorder the joints, re-encode the textures, and
     duplicate a material (and its textures) for every mesh without vertex colours, such as the
