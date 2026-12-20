@@ -18,7 +18,9 @@ Opening `index.html` directly from disk will not work.
 1. Face forward, then switch on **Webcam (face)** and grant camera access. The first face sets the
    neutral head angle. Toggle the webcam off and on to reset it. The microphone is independent.
 2. Turn, wink, raise a brow, smile, make an O, or stick out your tongue. The tip follows visible
-   motion. Its depth, bend and twist are estimates from color and position. Use even light.
+   motion past your lower lip. Opening your jaw alone adds no extension. The tongue starts
+   broad and narrows as it stretches. Depth, bend and twist are estimates from color and
+   position. Use even light so the tracker can distinguish the tip from lips and shadows.
 3. To try it without a camera, choose `tongueOut` or `tongueLeft` under **Hold a shape**.
    Choose **Nothing** to release it. Use landscape on small screens.
 

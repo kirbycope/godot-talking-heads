@@ -197,10 +197,14 @@ def tongue(mat):
             if t > .8:
                 t = .8 + .2 * math.sin((t - .8) * math.pi / .4)
             bend = t * t
-            cap = math.sqrt(max(.0001, 1 - (max(0, t - .84) / .16) ** 2))
+            cap = math.sqrt(max(.0001, 1 - (max(0, t - .86) / .14) ** 2))
+            long_cap = math.sqrt(max(.0001, 1 - (max(0, t - .81) / .19) ** 2))
             for j in range(sides):
                 a = math.tau * j / sides
-                x = (.044 - .012 * t) * cap * math.cos(a)
+                x = (.044 - .004 * bend) * cap * math.cos(a)
+                # Narrow the free end with reach. The straight corrective
+                # cancels this change until the tip has cleared the lip.
+                stretched = (.044 - .016 * bend) * long_cap * math.cos(a)
                 h = (.016 - .006 * t) * cap * math.sin(a)
                 h -= .003 * math.exp(-(x / .006) ** 2) * max(0, math.sin(a)) * cap
                 # Folded behind the mouth at rest. Each corrective key is
@@ -208,9 +212,11 @@ def tongue(mat):
                 y = -.195 - .020 * t
                 z = MOUTH_Z - .008 - .008 * bend
                 if key == 'tongueOut':
+                    x = stretched
                     y = -.201 - .083 * math.sin(1.5 * t) - h * t
                     z -= .094 * bend
                 elif key == 'tongueStraight':
+                    x += x - stretched
                     z += .075 * bend
                 elif key in ('tongueLeft', 'tongueRight'):
                     x += (.066 if key == 'tongueLeft' else -.066) * bend

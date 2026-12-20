@@ -38,8 +38,7 @@ export function tonguePose(frame, points, scores = {}) {
   let skin=0;
   for (let y=outside;y<outside+6;y++)
     for (let x=14;x<19;x++) skin+=pink(4*(y*width+mid+x))+pink(4*(y*width+mid-1-x));
-  const wide = inside>=16;
-  const threshold=Math.max(.075,skin/60+(wide ? .025 : .055));
+  const threshold=Math.max(.075,skin/60+.025);
   let center=mid, root=mid, misses=0, last=outside, area=0;
   let tip=mid, tilt=0, breadth=0;
   for (let y=inside-3;y<bottom;y++) {
@@ -49,8 +48,12 @@ export function tonguePose(frame, points, scores = {}) {
     const begin=Math.max(1,Math.round(center)-radius), end=Math.min(width-1,begin+2*radius);
     for (let x=begin;x<=end;x++) {
       const i=4*(y*width+x);
-      if (x<end && pixels[i]>48 && pixels[i]>pixels[i+1]*1.14 &&
-          pink(i)>threshold-(wide && y<=outside ? .035 : 0)) {
+      const r=pixels[i], g=pixels[i+1], b=pixels[i+2];
+      // A warm chin or a dark beard can score redder than the tongue.
+      // Require a pink band through the lip and beyond it. Normalize the
+      // blue-green difference by redness so shadows alone cannot extend it.
+      if (x<end && r>48 && r>g*1.14 && b-g>Math.max(1,.04*(r-g)) &&
+          pink(i)>threshold) {
         run++;
       } else {
         const score=run-Math.abs(x-run/2-center)*.72;
@@ -75,12 +78,13 @@ export function tonguePose(frame, points, scores = {}) {
     if (area>right-left) tilt=.62*tilt+.38*(center-tip);
     tip=area===right-left?center:tip*.42+center*.58;
   }
-  if (area<16 || last-outside<2 || breadth<5) return null;
+  if (area<16 || last-outside<3 || breadth<5) return null;
   const reach=last-outside;
   const offset=tip-mid;
   const length=Math.hypot(reach,offset*.55);
   return {
-    out:clamp(.19+length*.052+Math.min(16,Math.max(0,inside-10))*.01,0,1),
+    // Extension comes solely from the visible portion past the lip.
+    out:clamp(.19+length*.057,0,1),
     yaw:clamp((offset-.24*(root-mid))/13),
     curl:clamp((9-reach)/10,-.65,.65),
     roll:clamp((tilt-.12*(tip-root))*.45,-.75,.75)

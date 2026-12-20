@@ -45,7 +45,16 @@ def check(browser, url):
     page.mouse.click(317, 478)
     page.wait_for_function("!window.thCapture && fakeStream.getVideoTracks()[0].readyState === 'ended'")
     page.evaluate("""async () => {
-        const {TongueTrack} = await import('./capture/vrm-tongue.js');
+        const {TongueTrack, tonguePose} = await import('./capture/vrm-tongue.js');
+        const frame = new OffscreenCanvas(80,80), ctx = frame.getContext('2d');
+        const at = (x,y) => ({x:x/80,y:y/80});
+        const points = {61:at(20,20),291:at(60,20),13:at(40,20),14:at(40,43),17:at(40,51)};
+        ctx.fillStyle = '#a56f52'; ctx.fillRect(0,0,80,80);
+        ctx.fillStyle = '#9f5b66'; ctx.fillRect(32,38,16,13);
+        ctx.fillStyle = '#984945'; ctx.fillRect(32,51,16,16);
+        if (tonguePose(frame,points,{jawOpen:1})) throw Error('Warm chin mistaken for tongue');
+        ctx.fillStyle = '#9f5b66'; ctx.fillRect(32,51,16,12);
+        if (!tonguePose(frame,points,{jawOpen:1})) throw Error('Missed visible extension');
         const track = new TongueTrack();
         const out = track.update({out:1, yaw:-.5, curl:.3, roll:.1}, 100).out;
         if (!(out > 0 && out < 1 && track.update(null, 180).out === out &&
