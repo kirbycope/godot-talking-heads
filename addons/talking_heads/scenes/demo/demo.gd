@@ -21,6 +21,8 @@ const RATE: int = 22050 ## Samples per second of the made-up voice.
 
 ## Called when the node enters the scene tree for the first time.
 func _ready() -> void:
+	if OS.has_feature("pc") and mimic.python.is_empty():
+		mimic.python = "python3.11.exe" if OS.has_feature("windows") else "python3"
 	# List every shape the head can hold
 	hold_picker.clear()
 	hold_picker.add_item("Nothing")

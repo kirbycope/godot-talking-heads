@@ -1,24 +1,16 @@
 @icon("res://addons/talking_heads/assets/talking_head.svg")
 class_name TalkingHeadMimic
 extends Node
-## Makes a TalkingHead copy the person at the computer, in a web export: their face from the webcam (mouth,
-## smile, frown, pucker and blinks) and, when the camera is off or finds no face, their voice's loudness from the
-## microphone opening the jaw.
-##
-## The browser does the work. Google's MediaPipe Face Landmarker (Apache 2.0, loaded from jsDelivr when the
-## camera starts) reads the face from each camera frame as blendshape scores, and Web Audio measures the
-## microphone. Nothing is recorded or sent anywhere; the camera and microphone stay in the page. Browsers only
-## allow them on a secure page (HTTPS, or localhost) and ask the person first, and start() has to be called
-## from a click or key press for that to work. Outside a web export start() only reports that it is unsupported.
+## Local webcam face and pose capture. Browser and desktop use the same observation format.
 
 ## Emitted when the camera's or the microphone's state changes: "off", "starting", "on", "denied" (the person
 ## said no), "error", or "unsupported" (not a web export).
 signal status_changed(camera: String, microphone: String)
 
-## The MediaPipe release the page loads, and the face model it runs.
-const LIBRARY: String = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3"
-const MODEL: String = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
-
+## Empty disables launching processes. Set this explicitly in a desktop application.
+@export var python: String = ""
+@export var opencv: bool = false
+@export var full_body: bool = false
 @export var head: TalkingHead ## The head that copies the person.
 @export var mirror: bool = true ## Copies like a mirror: closing your left eye closes the head's eye on the same side of the screen, its right.
 @export var jaw_gain: float = 1.6 ## How far the head's jaw opens for the person's. A webcam rarely reads a jaw as wide open.
@@ -32,129 +24,166 @@ var camera: String = "off" ## The camera's state, as status_changed reports it.
 var microphone: String = "off" ## The microphone's state, as status_changed reports it.
 var running: bool = false ## Whether start() has the page reading the camera or microphone.
 
-## The page's side: asks for the camera and microphone, runs the face model on each frame, measures the
-## microphone, and keeps the latest of each for read() to hand to Godot as JSON.
-const PAGE_SCRIPT: String = """
-window.talkingHeadsMimic = window.talkingHeadsMimic || (function () {
-	const state = { camera: 'off', microphone: 'off', face: null, level: 0, error: '' };
-	let landmarker = null, video = null, cameraStream = null, micStream = null, audio = null, analyser = null, samples = null, lastTime = -1;
-	function failed(what, e) {
-		state[what] = (e && e.name === 'NotAllowedError') ? 'denied' : 'error';
-		state.error = String(e);
-	}
-	async function startCamera(library, model) {
-		state.camera = 'starting';
-		try {
-			cameraStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
-			video = document.createElement('video');
-			video.playsInline = true;
-			video.muted = true;
-			video.srcObject = cameraStream;
-			await video.play();
-			if (!landmarker) {
-				const vision = await import(library + '/vision_bundle.mjs');
-				const files = await vision.FilesetResolver.forVisionTasks(library + '/wasm');
-				landmarker = await vision.FaceLandmarker.createFromOptions(files, {
-					baseOptions: { modelAssetPath: model, delegate: 'GPU' },
-					runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true,
-				});
-			}
-			state.camera = 'on';
-			requestAnimationFrame(watch);
-		} catch (e) { failed('camera', e); }
-	}
-	function watch() {
-		if (state.camera !== 'on') return;
-		if (video.readyState >= 2 && video.currentTime !== lastTime) {
-			lastTime = video.currentTime;
-			const result = landmarker.detectForVideo(video, performance.now());
-			if (result.faceBlendshapes && result.faceBlendshapes.length) {
-				const face = {};
-				for (const c of result.faceBlendshapes[0].categories) face[c.categoryName] = c.score;
-				state.face = face;
-			} else {
-				state.face = null;
-			}
-		}
-		requestAnimationFrame(watch);
-	}
-	async function startMicrophone() {
-		state.microphone = 'starting';
-		try {
-			micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-			audio = new AudioContext();
-			analyser = audio.createAnalyser();
-			analyser.fftSize = 1024;
-			samples = new Float32Array(analyser.fftSize);
-			audio.createMediaStreamSource(micStream).connect(analyser);
-			state.microphone = 'on';
-		} catch (e) { failed('microphone', e); }
-	}
-	return {
-		start(useCamera, useMicrophone, library, model) {
-			if (useCamera && state.camera !== 'on' && state.camera !== 'starting') startCamera(library, model);
-			if (useMicrophone && state.microphone !== 'on' && state.microphone !== 'starting') startMicrophone();
-		},
-		stop() {
-			for (const s of [cameraStream, micStream]) if (s) s.getTracks().forEach(t => t.stop());
-			if (audio) audio.close();
-			cameraStream = micStream = audio = analyser = null;
-			state.camera = 'off'; state.microphone = 'off'; state.face = null; state.level = 0;
-		},
-		read() {
-			if (analyser) {
-				analyser.getFloatTimeDomainData(samples);
-				let sum = 0;
-				for (const v of samples) sum += v * v;
-				state.level = Math.sqrt(sum / samples.length);
-			}
-			return JSON.stringify(state);
-		},
-	};
-})();
-"""
+var _process_info: Dictionary = {}
+var _partial: String = ""
+var _last_read: int = 0
+var _face_time: int = 0
+var _neutral: Dictionary = {}
+var _was_mirrored: bool = true
 
 
-## Called each frame. Reads the page and gives the head the person's face, or their voice's loudness.
+func _exit_tree() -> void:
+	stop()
+
+
 func _process(_delta: float) -> void:
-	# Check there is anything to read
-	if not running or not OS.has_feature("web"):
+	if not running:
 		return
-	var text: Variant = JavaScriptBridge.eval("window.talkingHeadsMimic ? window.talkingHeadsMimic.read() : ''", true)
-	if typeof(text) != TYPE_STRING or (text as String).is_empty():
+	if OS.has_feature("web"):
+		var text: Variant = JavaScriptBridge.eval("JSON.stringify(window.thCapture?.read() || window.thPending || {})", true)
+		if typeof(text) == TYPE_STRING:
+			consume(JSON.parse_string(text))
 		return
-	var state: Variant = JSON.parse_string(text)
-	if typeof(state) != TYPE_DICTIONARY:
+	var pipe: FileAccess = _process_info.stdio
+	var chunk: PackedByteArray = pipe.get_buffer(65536)
+	if not chunk.is_empty():
+		_last_read = Time.get_ticks_msec()
+		_partial += chunk.get_string_from_ascii()
+		var end: int = _partial.rfind("\n")
+		if end >= 0:
+			var complete: String = _partial.left(end).strip_edges()
+			_partial = _partial.substr(end + 1)
+			consume(JSON.parse_string(complete.get_slice("\n", complete.count("\n"))))
+	if not OS.is_process_running(_process_info.pid) or Time.get_ticks_msec() - _last_read > 45000:
+		var cam: bool = camera != "off"
+		var mic: bool = microphone != "off"
+		stop()
+		_set_status("error" if cam else "off", "error" if mic else "off")
+
+
+## Accept the same compact observations on both platforms and in deterministic replays.
+func consume(state: Variant) -> void:
+	if not state is Dictionary or not state.has("camera"):
 		return
-	_set_status(String(state.get("camera", "off")), String(state.get("microphone", "off")))
-	# Check there is a head to move
+	_set_status(state.camera, state.microphone)
 	if not is_instance_valid(head):
 		return
-	var face: Variant = state.get("face")
-	if typeof(face) == TYPE_DICTIONARY:
-		head.track(map_face(face))
-	elif microphone == "on":
+	if mirror != _was_mirrored:
+		recenter()
+		_was_mirrored = mirror
+	if state.get("face") is Dictionary:
+		_face_time = Time.get_ticks_msec()
+		head.track(map_face(state.face))
+		if is_instance_valid(head.pose):
+			head.pose.look(gaze(state.face))
+	elif microphone == "on" and Time.get_ticks_msec() - _face_time > 200:
 		head.track({&"jawOpen": voice_level(float(state.get("level", 0.0)))})
+	if is_instance_valid(head.pose):
+		track_pose(state)
 
 
-## Asks the browser for the camera, the microphone or both, and starts copying. Call it from a click or a key
-## press: a browser only asks the person in answer to one.
+func recenter() -> void:
+	_neutral.clear()
+
+
+func gaze(scores: Dictionary) -> Vector2:
+	var horizontal: float = (scores.get("eyeLookOutLeft",0.0) + scores.get("eyeLookInRight",0.0)
+		- scores.get("eyeLookInLeft",0.0) - scores.get("eyeLookOutRight",0.0)) * .5
+	var vertical: float = (scores.get("eyeLookUpLeft",0.0) + scores.get("eyeLookUpRight",0.0)
+		- scores.get("eyeLookDownLeft",0.0) - scores.get("eyeLookDownRight",0.0)) * .5
+	return Vector2(-horizontal if mirror else horizontal, vertical).limit_length(1.0)
+
+
+func point(p: Array, aspect: float = 1.0) -> Vector3:
+	return Vector3(-p[0] if mirror else p[0], -p[1]/aspect, -p[2])
+
+
+func orientation(key: String, across: Vector3, up: Vector3) -> Quaternion:
+	var x: Vector3 = (-across if mirror else across).normalized()
+	var z: Vector3 = x.cross(up).normalized()
+	if z.is_zero_approx():
+		return Quaternion.IDENTITY
+	var q: Quaternion = Basis(x,z.cross(x),z).get_rotation_quaternion()
+	if not _neutral.has(key):
+		_neutral[key] = q
+	q = q * _neutral[key].inverse()
+	var limit: float = 1.35 if key == "Head" else .8
+	var angle: float = q.angle_to(Quaternion.IDENTITY)
+	return q.slerp(Quaternion.IDENTITY,1.0-limit/angle) if angle > limit else q
+
+
+func track_pose(state: Dictionary) -> void:
+	var body: Dictionary = state.get("body", {})
+	var torso: Quaternion = Quaternion.IDENTITY
+	if body.has("11") and body.has("12") and body.has("23") and body.has("24"):
+		var left: Vector3 = point(body["11"])
+		var right: Vector3 = point(body["12"])
+		var up: Vector3 = left + right - point(body["23"]) - point(body["24"])
+		torso = orientation("chest",left-right,up)
+		head.pose.turn("Spine",Quaternion.IDENTITY.slerp(torso,.35))
+		head.pose.turn("UpperChest",Quaternion.IDENTITY.slerp(torso,.65))
+	if state.has("head") and state.head.size() == 4:
+		var aspect: float = state.aspect
+		var h: Array = state.head
+		var q: Quaternion = torso.inverse() * orientation("Head",point(h[1],aspect)-point(h[0],aspect),point(h[2],aspect)-point(h[3],aspect))
+		head.pose.turn("Neck", Quaternion.IDENTITY.slerp(q,.35))
+		head.pose.turn("Head", Quaternion.IDENTITY.slerp(q,.65))
+	for side: int in 2:
+		var prefix: String = "Left" if (side == 0) != mirror else "Right"
+		for index: int in (4 if full_body else 2):
+			var start: int = [11,13,23,25][index] + side
+			if body.has(str(start)) and body.has(str(start+2)):
+				var limb: String = ["UpperArm","LowerArm","UpperLeg","LowerLeg"][index]
+				head.pose.aim(prefix+limb, point(body[str(start+2)])-point(body[str(start)]))
+
+
+## Start only in response to an explicit camera or microphone action.
 func start(use_camera: bool, use_microphone: bool) -> void:
-	# Check this is a web export, the only place the page is there to ask
-	if not OS.has_feature("web"):
-		_set_status("unsupported" if use_camera else camera, "unsupported" if use_microphone else microphone)
+	stop()
+	if not use_camera and not use_microphone:
 		return
-	JavaScriptBridge.eval(PAGE_SCRIPT, true)
-	JavaScriptBridge.eval("window.talkingHeadsMimic.start(%s, %s, %s, %s)" % [
-		str(use_camera).to_lower(), str(use_microphone).to_lower(), JSON.stringify(LIBRARY), JSON.stringify(MODEL)], true)
+	_set_status("starting" if use_camera else "off", "starting" if use_microphone else "off")
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("""
+		window.thPending = {camera:'%s',microphone:'%s'};
+		(()=>{const request = window.thPending;
+		import('./capture/camera.js').then(module=>{
+			if (window.thPending===request) window.thCapture=module.capture(%s,%s);
+		}).catch(()=>{
+			if (window.thPending===request) window.thPending={camera:'error',microphone:'error'};
+		});
+		})();
+		""" % [camera, microphone, str(use_camera).to_lower(), str(use_microphone).to_lower()], true)
+	else:
+		if python.is_empty() or not OS.has_feature("pc"):
+			_set_status("unsupported" if use_camera else "off", "unsupported" if use_microphone else "off")
+			return
+		var helper: String = ProjectSettings.globalize_path("res://addons/talking_heads/capture/desktop.py") if OS.has_feature("editor") else OS.get_executable_path().get_base_dir().path_join("capture/desktop.py")
+		var args: PackedStringArray = ["-u", helper]
+		if use_camera:
+			args.append("--camera")
+		if use_microphone:
+			args.append("--mic")
+		elif opencv:
+			args.append("--opencv")
+		_process_info = OS.execute_with_pipe(python, args, false)
+		if _process_info.is_empty():
+			_set_status("error" if use_camera else "off", "error" if use_microphone else "off")
+			return
+		_last_read = Time.get_ticks_msec()
 	running = true
 
 
-## Turns the camera and microphone off. The head goes back to its own voice and blinking.
 func stop() -> void:
 	running = false
+	recenter()
 	if OS.has_feature("web"):
-		JavaScriptBridge.eval("window.talkingHeadsMimic && window.talkingHeadsMimic.stop()", true)
+		JavaScriptBridge.eval("window.thPending=null; window.thCapture?.stop(); window.thCapture=null", true)
+	if not _process_info.is_empty():
+		if OS.is_process_running(_process_info.pid):
+			OS.kill(_process_info.pid)
+		_process_info.clear()
+	_partial = ""
 	_set_status("off", "off")
 
 
@@ -177,6 +206,30 @@ func map_face(scores: Dictionary) -> Dictionary[StringName, float]:
 		&"mouthPucker": clampf(float(scores.get("mouthPucker", 0.0)), 0.0, 1.0),
 		&"viseme_O": clampf(float(scores.get("mouthFunnel", 0.0)) * 1.5, 0.0, 1.0),
 	}
+	for key: StringName in TalkingHead.EXTRA:
+		var source: String = String(key)
+		if mirror:
+			if source.ends_with("Left"):
+				source = source.trim_suffix("Left")+"Right"
+			elif source.ends_with("Right"):
+				source = source.trim_suffix("Right")+"Left"
+		if scores.has(source):
+			var gain: float = smile_gain if source.begins_with("mouthSmile") or source.begins_with("mouthFrown") else 1.0
+			face[key] = clampf(scores[source]*gain, 0.0, 1.0)
+	# Preserve the symmetric fallbacks when an older model has no individual corners.
+	if is_instance_valid(head) and head.has_shape(&"mouthSmileLeft"):
+		face[&"mouthSmile"] = 0.0
+		face[&"mouthFrown"] = 0.0
+	var press: float = (scores.get("mouthPressLeft",0.0)+scores.get("mouthPressRight",0.0))*.5
+	var stretch: float = (scores.get("mouthStretchLeft",0.0)+scores.get("mouthStretchRight",0.0))*.5
+	if press > .05:
+		face[&"viseme_PP"] = press
+	if stretch > .05:
+		face[&"viseme_E"] = stretch * .6
+	if face.get(&"tongueOut",0.0) > .5 and is_instance_valid(head) and head.has_shape(&"tongueOut"):
+		face[&"jawOpen"] = .8
+		face[&"viseme_O"] = 0.0
+		face[&"mouthPucker"] = 0.0
 	return face
 
 

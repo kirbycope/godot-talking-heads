@@ -47,6 +47,7 @@ func test_the_made_up_voice_lasts_as_long_as_the_line() -> void:
 
 func test_the_copy_switches_explain_themselves_off_the_web() -> void:
 	var demo: Node3D = add_child_autofree(DEMO.instantiate())
+	(demo.get_node("Mimic") as TalkingHeadMimic).python = "" # Never open a real camera in tests.
 	var webcam: CheckButton = demo.get_node("UI/Panel/Rows/Webcam")
 	webcam.button_pressed = true
 	assert_string_contains((demo.get_node("UI/Panel/Rows/MimicStatus") as Label).text, "web build")

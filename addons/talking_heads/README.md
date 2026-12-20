@@ -101,7 +101,14 @@ its two values, each blink taking `blink_length`. `head.blink()` blinks now; `bl
 by itself. A blink closes the eyes over anything held, so `hold = &"eyeBlinkLeft"` is a wink that still blinks
 the other eye.
 
-### Copying the person at the computer (web exports)
+### Expressions and capture
+
+Set `head.expression` to `happy`, `sad`, `angry`, `surprised`, `skeptical`, `disgusted` or `laughing`.
+Adjust `head.amount` from 0 to 1 or clear the expression with an empty string. Speech cues remain active.
+Set `head.gaze` to a Vector2 (positive X looks toward the character's left, positive Y up).
+The 20 original keys still work. `TalkingHead.EXTRA` lists the optional targets. Eye joints use
+`eye_l` and `eye_r`. The pose modifier expects humanoid bone names and runs after the animation mixer.
+Face the camera when starting. Call `recenter()` to recalibrate. Turn on `full_body` for leg directions.
 
 `TalkingHeadMimic` makes a TalkingHead copy whoever is in front of the webcam: their jaw, smile, frown, pucker,
 rounded lips and blinks. With the camera off, or when it cannot see a face, the microphone's loudness opens the
@@ -112,10 +119,15 @@ func _on_copy_me_pressed() -> void:
 	$Mimic.start(true, true)    # camera, microphone
 ```
 
-- It works in web exports only. Elsewhere `start()` reports `"unsupported"` through `status_changed`.
-- The browser does the work. The page loads Google's MediaPipe Face Landmarker (Apache 2.0, version 1.2.3, from
-  jsDelivr, with its face model from Google) the first time the camera starts, and reads the microphone with Web
-  Audio. Nothing is recorded or sent anywhere; the camera and microphone stay in the page.
+- Copy the complete `capture/` directory next to the HTML or desktop executable after exporting.
+  The worker reads the model, JS and WASM from that directory. Serve WASM as `application/wasm`.
+- Desktop capture is opt-in. Set `python` to the interpreter path. The demo uses `python3.11.exe`
+  on Windows and `python3` elsewhere. The default desktop backend requires Python Playwright and
+  its Chromium installation. A local helper runs the same worker as the browser and sends compact
+  observations via a pipe. Starting capture grants the requested devices to this helper.
+- Set `opencv` for a camera-only native Python backend with OpenCV and MediaPipe Tasks already
+  installed. This backend uses the same local Holistic model. The browser backend includes the
+  experimental tongue detector. Microphone capture always uses the browser backend.
 - Browsers allow the camera and microphone only on a secure page (HTTPS, or localhost), ask the person first, and
   only ask in answer to a click or key press, so call `start()` from one.
 - It copies like a mirror: closing your left eye closes the head's right, across from it. Set `mirror` off to
@@ -171,7 +183,7 @@ out as assets, so neither the script nor this addon carries them: buy the kit an
 ## Privacy
 
 The webcam and microphone are only used after the person allows them and only while `TalkingHeadMimic` is
-running. The face model runs in their browser; no image, sound or reading leaves the page.
+running. The default worker blocks remote fetches. No recording or external tracking service is required.
 
 ## Example resources
 

@@ -16,3 +16,4 @@ addons/gut/
 # Watchdog run logs
 /watchdog/
 /captures/
+/measure/

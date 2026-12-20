@@ -36,6 +36,25 @@ const SHAPES: Array[StringName] = [
 	&"viseme_nn", &"viseme_RR", &"viseme_aa", &"viseme_E", &"viseme_I", &"viseme_O", &"viseme_U",
 	&"jawOpen", &"mouthSmile", &"mouthFrown", &"mouthPucker", &"eyeBlinkLeft", &"eyeBlinkRight",
 ]
+## Extra keys are optional. Original characters keep their symmetric expressions.
+const EXTRA: Array[StringName] = [
+	&"browInnerUp", &"browOuterUpLeft", &"browOuterUpRight", &"browDownLeft", &"browDownRight",
+	&"eyeWideLeft", &"eyeWideRight", &"eyeSquintLeft", &"eyeSquintRight", &"cheekPuff",
+	&"cheekSquintLeft", &"cheekSquintRight", &"noseSneerLeft", &"noseSneerRight",
+	&"mouthSmileLeft", &"mouthSmileRight", &"mouthFrownLeft", &"mouthFrownRight",
+	&"jawLeft", &"jawRight", &"jawForward", &"mouthPress", &"mouthRollLower",
+	&"tongueOut", &"tongueLeft", &"tongueRight",
+]
+const POSE: GDScript = preload("res://addons/talking_heads/scripts/pose.gd")
+const EMOTES: Dictionary = {
+	"happy": {"mouthSmile":.9, "cheekSquint":.8, "eyeSquint":.32, "browOuterUp":.24},
+	"sad": {"mouthFrown":.85, "browInnerUp":1.0, "browDown":.25},
+	"angry": {"browDown":1.0, "eyeSquint":.42, "noseSneer":.3, "mouthPress":.3},
+	"surprised": {"browInnerUp":.9, "browOuterUp":1.0, "eyeWide":.8, "jawOpen":.45},
+	"skeptical": {"browOuterUpLeft":1.0, "browDownRight":.7, "mouthSmileLeft":.55},
+	"disgusted": {"noseSneer":1.0, "browDown":.6, "mouthFrown":.55, "eyeSquint":.34},
+	"laughing": {"mouthSmile":.95, "jawOpen":.6, "cheekSquint":.9, "eyeSquint":.7},
+}
 ## The keys a blink closes.
 const BLINK_SHAPES: Array[StringName] = [&"eyeBlinkLeft", &"eyeBlinkRight"]
 
@@ -52,6 +71,12 @@ const BLINK_SHAPES: Array[StringName] = [&"eyeBlinkLeft", &"eyeBlinkRight"]
 @export var blink_every: Vector2 = Vector2(2.0, 6.0) ## The shortest and longest wait between blinks, in seconds; each wait is picked at random between them.
 @export var blink_length: float = 0.15 ## How long a blink takes, closed and open again, in seconds.
 
+var pose: TalkingHeadPose
+var expression: String = ""
+var amount: float = 1.0
+var gaze: Vector2 = Vector2.ZERO
+var _bindings: Dictionary[int, Dictionary] = {}
+var _active: Array[StringName] = []
 var meshes: Array[MeshInstance3D] = [] ## The meshes with the face keys.
 var cue_times: PackedFloat64Array = [] ## When each mouth shape of the current line starts, in seconds.
 var cue_shapes: Array[StringName] = [] ## The viseme each cue shows, empty for the rest pose.
@@ -85,7 +110,7 @@ func _ready() -> void:
 func _validate_property(property: Dictionary) -> void:
 	if property.name == "hold":
 		property.hint = PROPERTY_HINT_ENUM_SUGGESTION
-		property.hint_string = ",".join(SHAPES)
+		property.hint_string = ",".join(SHAPES + EXTRA)
 
 
 ## Called each frame. Eases every key toward where the voice, the bus, the mood and the hold want it.
@@ -100,10 +125,18 @@ func _process(delta: float) -> void:
 	# Work out where each key should be: a face being tracked, or else the voice
 	tracked_age += delta
 	var target: Dictionary[StringName, float] = tracked_weights() if is_tracking() else target_weights(line_time(), loudness())
+	if not is_tracking():
+		mix_expression(target)
+		if is_instance_valid(pose):
+			pose.look(gaze.limit_length(1.0))
 	# Ease toward it at the same rate whatever the frame rate
 	var step: float = 1.0 - exp(-speed * delta)
-	for shape: StringName in SHAPES:
-		weights[shape] = lerpf(weights.get(shape, 0.0), target.get(shape, 0.0), step)
+	for shape: StringName in _active:
+		var old: float = weights.get(shape, 0.0)
+		var goal: float = clampf(target.get(shape, 0.0), 0.0, 1.0)
+		if old == goal:
+			continue
+		weights[shape] = goal if absf(old - goal) < .0001 else lerpf(old, goal, step)
 	# Blink, faster than the easing could, and only in the game, where it would not distract the editing
 	if blinks and not Engine.is_editor_hint() and not is_tracking():
 		until_blink -= delta
@@ -228,29 +261,81 @@ func target_weights(time: float, level: float) -> Dictionary[StringName, float]:
 	return target
 
 
-## Sets every face mesh's keys to the current weights.
+## Layer mood or a named expression over the current line. Preserve lip closures.
+func mix_expression(target: Dictionary[StringName, float]) -> void:
+	if mood != 0.0:
+		for side: String in ["Left","Right"]:
+			if mood > 0:
+				target["cheekSquint"+side] = .72*mood
+				target["eyeSquint"+side] = .28*mood
+			else:
+				target[&"browInnerUp"] = -mood
+	var recipe: Dictionary = EMOTES.get(expression, {})
+	for key: String in recipe:
+		var value: float = clampf(recipe[key] * amount, 0.0, 1.0)
+		if key == "jawOpen" and (target.has(&"viseme_PP") or target.has(&"viseme_FF")):
+			continue
+		if key in SHAPES or key in EXTRA:
+			target[key] = maxf(target.get(key, 0.0), value)
+		else:
+			for side: String in ["Left","Right"]:
+				target[key+side] = maxf(target.get(key+side, 0.0), value)
+	if hold == &"tongueOut":
+		target[&"jawOpen"] = .8
+
+
+## Cache indices when the model changes, including partial meshes such as eyelashes.
+func _bind(mesh: MeshInstance3D) -> Dictionary:
+	var indices: Dictionary[StringName, int] = {}
+	for index: int in mesh.get_blend_shape_count():
+		var key: StringName = mesh.mesh.get_blend_shape_name(index)
+		if key in SHAPES or key in EXTRA:
+			indices[key] = index
+			if key not in _active:
+				_active.append(key)
+	_bindings[mesh.get_instance_id()] = indices
+	return indices
+
+
+func has_shape(key: StringName) -> bool:
+	return key in _active
+
+
 func apply() -> void:
+	var blink_value: float = blink_amount()
 	for slot: int in meshes.size():
-		# Skip a mesh freed since _process last tidied the list
 		if not is_instance_valid(meshes[slot]):
 			continue
 		var mesh: MeshInstance3D = meshes[slot]
-		for shape: StringName in SHAPES:
-			var index: int = mesh.find_blend_shape_by_name(shape)
-			if index != -1:
-				# A blink shuts the eyes on top of anything held, without the easing slowing it
-				var value: float = weights.get(shape, 0.0)
-				if shape in BLINK_SHAPES:
-					value = maxf(value, blink_amount())
-				mesh.set_blend_shape_value(index, value)
+		var indices: Dictionary = _bindings.get(mesh.get_instance_id(), {})
+		if indices.is_empty():
+			indices = _bind(mesh)
+		for shape: StringName in indices:
+			var value: float = weights.get(shape, 0.0)
+			if shape in BLINK_SHAPES:
+				value = maxf(value, blink_value)
+			if mesh.get_blend_shape_value(indices[shape]) != value:
+				mesh.set_blend_shape_value(indices[shape], value)
 
 
-## Takes the face of a model put on: every mesh under node with the face keys. Anything without a face leaves
-## the current one alone, so this can be connected to child_entered_tree on the character's root.
 func find_face_in(node: Node) -> void:
 	var found: Array[MeshInstance3D] = find_face_meshes(node)
 	if not found.is_empty():
 		meshes = found
+		_bindings.clear()
+		_active.clear()
+		weights.clear()
+		for mesh: MeshInstance3D in meshes:
+			_bind(mesh)
+		if not Engine.is_editor_hint():
+			pose = null
+			var rig: Skeleton3D = meshes[0].get_node_or_null(meshes[0].skeleton) as Skeleton3D
+			if is_instance_valid(rig):
+				pose = rig.get_node_or_null("TalkingHeadPose") as TalkingHeadPose
+				if not pose:
+					pose = POSE.new()
+					pose.name = "TalkingHeadPose"
+					rig.add_child(pose)
 
 
 ## Makes the listen_bus if the project has none of that name, and gives it a spectrum analyzer if it has none,
