@@ -77,6 +77,8 @@ var amount: float = 1.0
 var gaze: Vector2 = Vector2.ZERO
 var _bindings: Dictionary[int, Dictionary] = {}
 var _active: Array[StringName] = []
+var _dirty: Array[StringName] = []
+var _previous_blink: float = 0.0
 var meshes: Array[MeshInstance3D] = [] ## The meshes with the face keys.
 var cue_times: PackedFloat64Array = [] ## When each mouth shape of the current line starts, in seconds.
 var cue_shapes: Array[StringName] = [] ## The viseme each cue shows, empty for the rest pose.
@@ -131,12 +133,16 @@ func _process(delta: float) -> void:
 			pose.look(gaze.limit_length(1.0))
 	# Ease toward it at the same rate whatever the frame rate
 	var step: float = 1.0 - exp(-speed * delta)
+	_dirty.clear()
 	for shape: StringName in _active:
+		if not weights.has(shape) and not target.has(shape):
+			continue
 		var old: float = weights.get(shape, 0.0)
 		var goal: float = clampf(target.get(shape, 0.0), 0.0, 1.0)
 		if old == goal:
 			continue
 		weights[shape] = goal if absf(old - goal) < .0001 else lerpf(old, goal, step)
+		_dirty.append(shape)
 	# Blink, faster than the easing could, and only in the game, where it would not distract the editing
 	if blinks and not Engine.is_editor_hint() and not is_tracking():
 		until_blink -= delta
@@ -148,7 +154,7 @@ func _process(delta: float) -> void:
 		if blink_time >= blink_length:
 			blink_time = -1.0
 	# Show it
-	apply()
+	apply(true)
 
 
 ## Plays a line on the voice player. cues is Rhubarb Lip Sync's TSV output for it; without cues the jaw follows
@@ -301,21 +307,27 @@ func has_shape(key: StringName) -> bool:
 	return key in _active
 
 
-func apply() -> void:
+func apply(changes_only: bool = false) -> void:
 	var blink_value: float = blink_amount()
+	if blink_value != _previous_blink:
+		for eye: StringName in BLINK_SHAPES:
+			if eye not in _dirty:
+				_dirty.append(eye)
+		_previous_blink = blink_value
 	for slot: int in meshes.size():
 		if not is_instance_valid(meshes[slot]):
 			continue
 		var mesh: MeshInstance3D = meshes[slot]
-		var indices: Dictionary = _bindings.get(mesh.get_instance_id(), {})
-		if indices.is_empty():
-			indices = _bind(mesh)
-		for shape: StringName in indices:
+		var id: int = mesh.get_instance_id()
+		var known: bool = _bindings.has(id)
+		var indices: Dictionary = _bindings[id] if known else _bind(mesh)
+		for shape: StringName in (_dirty if changes_only and known else indices.keys()):
+			if not indices.has(shape):
+				continue
 			var value: float = weights.get(shape, 0.0)
 			if shape in BLINK_SHAPES:
 				value = maxf(value, blink_value)
-			if mesh.get_blend_shape_value(indices[shape]) != value:
-				mesh.set_blend_shape_value(indices[shape], value)
+			mesh.set_blend_shape_value(indices[shape], value)
 
 
 func find_face_in(node: Node) -> void:
