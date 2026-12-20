@@ -7,6 +7,9 @@ extends Node
 ## said no), "error", or "unsupported" (not a web export).
 signal status_changed(camera: String, microphone: String)
 
+## For a standalone head without a skeleton. Rotation is relative to the first face.
+signal face_pose(rotation: Quaternion, eyes: Vector2)
+
 ## Empty disables launching processes. Set this explicitly in a desktop application.
 @export var python: String = ""
 @export var opencv: bool = false
@@ -76,6 +79,8 @@ func consume(state: Variant) -> void:
 		head.track(map_face(state.face))
 		if is_instance_valid(head.pose):
 			head.pose.look(gaze(state.face))
+		elif state.get("head") is Array and state.head.size() == 4:
+			face_pose.emit(head_orientation(state), gaze(state.face))
 	elif microphone == "on" and Time.get_ticks_msec() - _face_time > 200:
 		head.track({&"jawOpen": voice_level(float(state.get("level", 0.0)))})
 	if is_instance_valid(head.pose):
@@ -112,6 +117,12 @@ func orientation(key: String, across: Vector3, up: Vector3) -> Quaternion:
 	return q.slerp(Quaternion.IDENTITY,1.0-limit/angle) if angle > limit else q
 
 
+func head_orientation(state: Dictionary) -> Quaternion:
+	var aspect: float = state.aspect
+	var h: Array = state.head
+	return orientation("Head", point(h[1], aspect) - point(h[0], aspect), point(h[2], aspect) - point(h[3], aspect))
+
+
 func track_pose(state: Dictionary) -> void:
 	var body: Dictionary = state.get("body", {})
 	var torso: Quaternion = Quaternion.IDENTITY
@@ -122,10 +133,8 @@ func track_pose(state: Dictionary) -> void:
 		torso = orientation("chest",left-right,up)
 		head.pose.turn("Spine",Quaternion.IDENTITY.slerp(torso,.35))
 		head.pose.turn("UpperChest",Quaternion.IDENTITY.slerp(torso,.65))
-	if state.has("head") and state.head.size() == 4:
-		var aspect: float = state.aspect
-		var h: Array = state.head
-		var q: Quaternion = torso.inverse() * orientation("Head",point(h[1],aspect)-point(h[0],aspect),point(h[2],aspect)-point(h[3],aspect))
+	if state.get("head") is Array and state.head.size() == 4:
+		var q: Quaternion = torso.inverse() * head_orientation(state)
 		head.pose.turn("Neck", Quaternion.IDENTITY.slerp(q,.35))
 		head.pose.turn("Head", Quaternion.IDENTITY.slerp(q,.65))
 	for side: int in 2:
@@ -216,7 +225,12 @@ func map_face(scores: Dictionary) -> Dictionary[StringName, float]:
 		if scores.has(source):
 			var gain: float = smile_gain if source.begins_with("mouthSmile") or source.begins_with("mouthFrown") else 1.0
 			face[key] = clampf(scores[source]*gain, 0.0, 1.0)
+	for side: String in ["Left", "Right"]:
+		var squint: StringName = "eyeSquint" + side
+		if face.has(squint):
+			face[squint] = smoothstep(.25, .9, face[squint]) * (1.0 - face["eyeBlink" + side])
 	# Preserve the symmetric fallbacks when an older model has no individual corners.
+	var smile: float = face[&"mouthSmile"]
 	if is_instance_valid(head) and head.has_shape(&"mouthSmileLeft"):
 		face[&"mouthSmile"] = 0.0
 		face[&"mouthFrown"] = 0.0
@@ -226,10 +240,36 @@ func map_face(scores: Dictionary) -> Dictionary[StringName, float]:
 		face[&"viseme_PP"] = press
 	if stretch > .05:
 		face[&"viseme_E"] = stretch * .6
-	if face.get(&"tongueOut",0.0) > .5 and is_instance_valid(head) and head.has_shape(&"tongueOut"):
-		face[&"jawOpen"] = .8
+	if scores.has("lipGap"):
+		# A rounded vowel also scores as a pucker. Use the opening between the
+		# lips for height, instead of adding two full mouth shapes together.
+		var gap: float = clampf(scores.lipGap, 0.0, 1.0)
+		var rounded: float = clampf((maxf(face[&"mouthPucker"], .76 * scores.get("mouthFunnel", 0.0)) - .15) / .85, 0.0, 1.0)
+		face[&"mouthPucker"] = rounded * (.80 - .25 * clampf((gap - .035) / .32, 0.0, 1.0))
 		face[&"viseme_O"] = 0.0
-		face[&"mouthPucker"] = 0.0
+		face[&"jawOpen"] = lerpf(face[&"jawOpen"], minf(.66, 1.12 * gap), rounded)
+		face[&"mouthRound"] = face[&"jawOpen"] * rounded * .72
+		face[&"mouthGrin"] = smoothstep(.39, 1.0, smile) * smoothstep(.015, .13, gap) * (1.0 - rounded)
+		if stretch > .05:
+			face[&"viseme_E"] *= 1.0 - rounded
+	var reach: float = face.get(&"tongueOut", 0.0)
+	if reach > 0.0 and is_instance_valid(head) and head.has_shape(&"tongueOut"):
+		var free: float = clampf((reach - .32) / .68, 0.0, 1.0)
+		var sign_x: float = -1.0 if mirror else 1.0
+		face[&"tongueLift"] = minf(1.0, reach * 6.0) - reach
+		face[&"tongueStraight"] = reach * (1.0 - free * free)
+		var yaw: float = sign_x * scores.get("tongueYaw", 0.0)
+		var roll: float = sign_x * scores.get("tongueRoll", 0.0)
+		var curl: float = scores.get("tongueCurl", 0.0)
+		face[&"tongueLeft"] = clampf(yaw, 0.0, 1.0) * reach * free
+		face[&"tongueRight"] = clampf(-yaw, 0.0, 1.0) * reach * free
+		face[&"tongueRollLeft"] = clampf(roll, 0.0, 1.0) * reach * free
+		face[&"tongueRollRight"] = clampf(-roll, 0.0, 1.0) * reach * free
+		face[&"tongueUp"] = clampf(curl, 0.0, 1.0) * reach * free
+		face[&"tongueDown"] = clampf(-curl, 0.0, 1.0) * reach * free
+		face[&"jawOpen"] = lerpf(face[&"jawOpen"], .47 + .28 * reach, minf(1.0, reach * 2.0))
+		for key: StringName in [&"viseme_O", &"mouthPucker", &"viseme_E", &"viseme_PP", &"mouthRound", &"mouthGrin"]:
+			face[key] = face.get(key, 0.0) * maxf(0.0, 1.0 - reach * 2.0)
 	return face
 
 

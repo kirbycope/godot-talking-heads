@@ -43,7 +43,8 @@ const EXTRA: Array[StringName] = [
 	&"cheekSquintLeft", &"cheekSquintRight", &"noseSneerLeft", &"noseSneerRight",
 	&"mouthSmileLeft", &"mouthSmileRight", &"mouthFrownLeft", &"mouthFrownRight",
 	&"jawLeft", &"jawRight", &"jawForward", &"mouthPress", &"mouthRollLower",
-	&"tongueOut", &"tongueLeft", &"tongueRight",
+	&"tongueOut", &"tongueLeft", &"tongueRight", &"tongueUp", &"tongueDown",
+	&"tongueRollLeft", &"tongueRollRight", &"tongueLift", &"tongueStraight", &"mouthRound", &"mouthGrin",
 ]
 const POSE: GDScript = preload("res://addons/talking_heads/scripts/pose.gd")
 const EMOTES: Dictionary = {
@@ -131,6 +132,9 @@ func _process(delta: float) -> void:
 		mix_expression(target)
 		if is_instance_valid(pose):
 			pose.look(gaze.limit_length(1.0))
+	if hold.begins_with("tongue") and has_shape(&"tongueOut"):
+		target[&"tongueOut"] = 1.0
+		target[&"jawOpen"] = .75
 	# Ease toward it at the same rate whatever the frame rate
 	var step: float = 1.0 - exp(-speed * delta)
 	_dirty.clear()
@@ -286,8 +290,6 @@ func mix_expression(target: Dictionary[StringName, float]) -> void:
 		else:
 			for side: String in ["Left","Right"]:
 				target[key+side] = maxf(target.get(key+side, 0.0), value)
-	if hold == &"tongueOut":
-		target[&"jawOpen"] = .8
 
 
 ## Cache indices when the model changes, including partial meshes such as eyelashes.
@@ -391,6 +393,6 @@ static func find_face_meshes(root: Node) -> Array[MeshInstance3D]:
 		candidates.push_front(root)
 	for node: Node in candidates:
 		var mesh: MeshInstance3D = node
-		if mesh.mesh and SHAPES.any(func(shape: StringName) -> bool: return mesh.find_blend_shape_by_name(shape) != -1):
+		if mesh.mesh and (SHAPES + EXTRA).any(func(shape: StringName) -> bool: return mesh.find_blend_shape_by_name(shape) != -1):
 			found.append(mesh)
 	return found

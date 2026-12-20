@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GODOT_VERSION: 4.8-dev4
+  GODOT_VERSION: 4.8-stable
 
 jobs:
   build:
@@ -87,6 +87,8 @@ jobs:
             godot --headless --path . --import
           done
           godot --headless --path . --export-release "Web" build/index.html
+          test -s build/capture/camera.js
+          test -s build/capture/mediapipe/holistic.bin
 
       - name: Upload the export
         uses: actions/upload-pages-artifact@v3

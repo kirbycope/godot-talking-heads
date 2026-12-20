@@ -20,6 +20,8 @@ config/icon="res://icon.svg"
 
 window/size/viewport_width=1280
 window/size/viewport_height=800
+window/stretch/mode.web="canvas_items"
+window/stretch/aspect.web="keep"
 
 [editor_plugins]
 

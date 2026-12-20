@@ -19,14 +19,51 @@ const RATE: int = 22050 ## Samples per second of the made-up voice.
 @export var mimic_status: Label ## Says what the webcam and microphone are doing.
 
 
+var _turn: Quaternion = Quaternion.IDENTITY
+var _look: Vector2 = Vector2.ZERO
+var _pose_age: float = INF
+var _pupils: Dictionary[Node3D, Vector3] = {}
+
+
+func _on_face_pose(rotation: Quaternion, eyes: Vector2) -> void:
+	_pose_age = 0.0
+	_turn = rotation
+	_look = eyes
+
+
+func _process(delta: float) -> void:
+	_pose_age += delta
+	if _pose_age >= head.track_timeout or mimic.camera != "on":
+		_turn = Quaternion.IDENTITY
+		_look = head.gaze
+	var step: float = 1.0 - exp(-14.0 * delta)
+	$Head.quaternion = $Head.quaternion.slerp(_turn, step)
+	for pupil: Node3D in _pupils:
+		# Follow the curved eyeball and pull back under a closing lid.
+		var key: StringName = &"eyeBlinkLeft" if _pupils[pupil].x > 0.0 else &"eyeBlinkRight"
+		var blink: float = maxf(head.blink_amount(), head.weights.get(key, 0.0))
+		var gaze: Vector2 = _look * (1.0 - blink)
+		var shift: Vector3 = Vector3(.019 * gaze.x, .018 * gaze.y, -.006 * gaze.length_squared() - .006 * blink)
+		pupil.position = pupil.position.lerp(_pupils[pupil] + shift, step)
+
+
 ## Called when the node enters the scene tree for the first time.
 func _ready() -> void:
+	# The compatibility renderer has no Forward+ tonemapping.
+	if OS.has_feature("web"):
+		$Sun.light_energy = .65
+		$WorldEnvironment.environment.ambient_light_energy = .52
+	mimic.face_pose.connect(_on_face_pose)
+	for pupil: Node3D in $Head.find_children("Pupil*", "MeshInstance3D", false, false):
+		_pupils[pupil] = pupil.position
 	if OS.has_feature("pc") and mimic.python.is_empty():
 		mimic.python = "python3.11.exe" if OS.has_feature("windows") else "python3"
 	# List every shape the head can hold
 	hold_picker.clear()
 	hold_picker.add_item("Nothing")
-	for shape: StringName in TalkingHead.SHAPES:
+	for shape: StringName in TalkingHead.SHAPES + TalkingHead.EXTRA:
+		if not head.has_shape(shape) or shape == &"tongueStraight":
+			continue
 		hold_picker.add_item(shape)
 
 
@@ -53,7 +90,7 @@ func _on_mood_value_changed(value: float) -> void:
 
 ## Holds the picked shape, or nothing.
 func _on_hold_item_selected(index: int) -> void:
-	head.hold = &"" if index == 0 else TalkingHead.SHAPES[index - 1]
+	head.hold = &"" if index == 0 else StringName(hold_picker.get_item_text(index))
 
 
 ## Turns copying the person on or off to match the two switches. It is a click, which a browser needs before it

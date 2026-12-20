@@ -18,8 +18,8 @@ MOUTH_Z = -0.09             # the middle of the mouth, below the head's centre
 RING = 48                   # points around the mouth's outline
 EYE = (0.045, 0.03, 0.05)   # an eye's radii across, front to back, and up
 LID_SCALE = 1.45            # a lid sits this far out from its eye, so it clears the eye and the pupil all the way across
-UPPER = (40.0, 100.0)       # degrees down from the top of the eye that an upper lid covers, open and shut
-LOWER = (30.0, 82.0)        # and up from the bottom that a lower lid covers; shut, the two overlap a little
+UPPER = (29.0, 100.0)       # degrees down from the top of the eye that an upper lid covers, open and shut
+LOWER = (22.0, 82.0)        # and up from the bottom that a lower lid covers; shut, the two overlap a little
 LID_RINGS, LID_SEGMENTS = 8, 32
 RINGS = 6                   # rings from the middle of the mouth out to its outline
 
@@ -84,7 +84,7 @@ def mouth_faces() -> list:
 
 def eyelid_points(centre: tuple, cover: float, upper: bool) -> list:
     """A lid covering its eye from the top (or the bottom) to cover degrees: the pole, then rings of points."""
-    rx, ry, rz = (r * LID_SCALE for r in EYE)
+    rx, ry, rz = EYE[0] * 1.2, EYE[1] * LID_SCALE, EYE[2] * 1.18
     up = 1.0 if upper else -1.0
     points = [(centre[0], centre[1], centre[2] + up * rz)]
     for ring in range(1, LID_RINGS + 1):
@@ -136,6 +136,102 @@ def ellipsoid(name: str, radii: tuple, at: tuple, mat):
     return obj
 
 
+def shaped_mesh(name, mat, faces, sample, keys):
+    """Sample a surface at rest and at the extremes of each independent motion."""
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(sample(''), [], faces)
+    mesh.materials.append(mat)
+    mesh.update()
+    uv = mesh.uv_layers.new(name='UVMap')
+    for loop in mesh.loops:
+        x, y, z = mesh.vertices[loop.vertex_index].co
+        uv.data[loop.index].uv = (0.5 + x, 0.5 + z - y)
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.shape_key_add(name='Basis', from_mix=False)
+    for name in keys:
+        key = obj.shape_key_add(name=name, from_mix=False)
+        for vertex, point in zip(key.data, sample(name), strict=True):
+            vertex.co = point
+
+
+def brows(mat):
+    steps = 24
+
+    def points(key):
+        for side, label in [(1, 'Left'), (-1, 'Right')]:
+            for i in range(steps + 1):
+                t = i / steps  # inner to outer
+                arch = math.sin(math.pi * t)
+                z = .132 + .016 * arch - .006 * t
+                if key == 'browInnerUp':
+                    z += .032 * (1 - t)
+                if key == 'browDown' + label:
+                    z -= .026 * (1 - t)
+                if key == 'browOuterUp' + label:
+                    z += .038 * t
+                for edge in [-1, 1]:
+                    yield on_face(side * (.039 + .095 * t), z + edge * (.002 + .005 * arch))
+
+    faces = []
+    for i in range(steps):
+        j = 2 * i
+        faces.append((j, j + 2, j + 3, j + 1))
+        j += 2 * (steps + 1)
+        faces.append((j, j + 1, j + 3, j + 2))
+    shaped_mesh('Brows', mat, faces, lambda key: list(points(key)),
+                ['browInnerUp', 'browDownLeft', 'browDownRight', 'browOuterUpLeft', 'browOuterUpRight'])
+
+
+def tongue(mat):
+    # Sweep a flattened, tapered cross-section out of the mouth. Bend only
+    # the free end so steering the tip cannot drag the root through the lip.
+    steps, sides = 40, 32
+
+    def points(key):
+        for i in range(steps + 1):
+            t = i / steps
+            # Spend more sections at the rounded tip.
+            if t > .8:
+                t = .8 + .2 * math.sin((t - .8) * math.pi / .4)
+            bend = t * t
+            cap = math.sqrt(max(.0001, 1 - (max(0, t - .84) / .16) ** 2))
+            for j in range(sides):
+                a = math.tau * j / sides
+                x = (.044 - .012 * t) * cap * math.cos(a)
+                h = (.016 - .006 * t) * cap * math.sin(a)
+                h -= .003 * math.exp(-(x / .006) ** 2) * max(0, math.sin(a)) * cap
+                # Folded behind the mouth at rest. Each corrective key is
+                # relative to rest, since Godot adds morph deltas.
+                y = -.195 - .020 * t
+                z = MOUTH_Z - .008 - .008 * bend
+                if key == 'tongueOut':
+                    y = -.201 - .083 * math.sin(1.5 * t) - h * t
+                    z -= .094 * bend
+                elif key == 'tongueStraight':
+                    z += .075 * bend
+                elif key in ('tongueLeft', 'tongueRight'):
+                    x += (.066 if key == 'tongueLeft' else -.066) * bend
+                elif key in ('tongueUp', 'tongueDown'):
+                    z += (.080 if key == 'tongueUp' else -.017) * bend
+                elif key in ('tongueRollLeft', 'tongueRollRight'):
+                    z += (.64 if key == 'tongueRollLeft' else -.64) * x * t
+                yield (x, y, z + h * (1 - .6 * t))
+
+    faces = []
+    for i in range(steps):
+        for j in range(sides):
+            a = i * sides + j
+            b = i * sides + (j + 1) % sides
+            faces.append((a, a + sides, b + sides, b))
+    faces.append(tuple(range(steps * sides, (steps + 1) * sides)))
+    shaped_mesh('Tongue', mat, faces, lambda key: list(points(key)),
+                ['tongueOut', 'tongueStraight', 'tongueLeft', 'tongueRight', 'tongueUp', 'tongueDown',
+                 'tongueRollLeft', 'tongueRollRight'])
+
+
 def main() -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     skin = material('Skin', (0.88, 0.42, 0.12, 1.0))
@@ -143,6 +239,8 @@ def main() -> None:
     pupil = material('Pupil', (0.05, 0.05, 0.06, 1.0))
     mouth_mat = material('Mouth', (0.16, 0.012, 0.025, 1.0))
     ellipsoid('Head', HEAD, (0, 0, 0), skin)
+    brows(material('Brow', (.085, .030, .015, 1.0)))
+    tongue(material('Tongue', (.86, .058, .116, 1.0)))
     centres = {}
     for side in (-1, 1):
         x = side * 0.085
@@ -173,10 +271,19 @@ def main() -> None:
         start = 0 if side == 1 else half
         for i, p in enumerate(shut):
             key.data[start + i].co = p
+    for side, label in [(1, 'Left'), (-1, 'Right')]:
+        start = 0 if side == 1 else half
+        for prefix, upper, lower in [('eyeSquint', 55, 64), ('eyeWide', 14, 12)]:
+            key = lids.shape_key_add(name=prefix + label, from_mix=False)
+            points = eyelid_points(centres[side], upper, True) + eyelid_points(centres[side], lower, False)
+            for i, p in enumerate(points):
+                key.data[start + i].co = p
     # The mouth: a fan of triangles from the centre to the ring, its rest pose the basis
     me = bpy.data.meshes.new('Mouth')
     rest = outline(*REST)
     me.from_pydata(rest, [], mouth_faces())
+    for poly in me.polygons:
+        poly.use_smooth = True
     me.update()
     # A flat map across the mouth, so Godot can work out tangents for it
     uv = me.uv_layers.new(name='UVMap')

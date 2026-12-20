@@ -1,5 +1,5 @@
 // Camera frames enter as transferable bitmaps. Only tracking data returns to the renderer.
-import { tongueVisible } from "./vrm-tongue.js";
+import { lipGap, tonguePose, TongueTrack } from "./vrm-tongue.js";
 
 // MediaPipe normally posts usage metrics. Limit the worker to reading its own local assets.
 const localFetch = self.fetch.bind(self);
@@ -19,20 +19,24 @@ async function start() {
     runningMode: "VIDEO", outputFaceBlendshapes: true,
     baseOptions: { modelAssetPath: new URL("./mediapipe/holistic.bin",location.href).href, delegate: "CPU" }
   });
-  let evidence = 0, canReadPixels = true;
+  const tongue = new TongueTrack();
+  let canReadPixels = true;
   self.onmessage = ({ data: { frame, time, hasTongue } }) => {
     try {
       const result = tracker.detectForVideo(frame, time);
       const points = result.faceLandmarks[0];
       const shapes = result.faceBlendshapes[0]?.categories || [];
       const expressions = Object.fromEntries(shapes.map(s => [s.categoryName, s.score]));
+      if (points) expressions.lipGap = lipGap(frame, points);
       if (hasTongue && canReadPixels) {
         try {
-          // Require two positive frames, and tolerate a miss in a sustained pose.
-          evidence = points && tongueVisible(frame, points) ? Math.min(3, evidence + 1) : Math.max(0, evidence - 1);
-          expressions.tongueOut = Number(evidence >= 2);
+          const pose = tongue.update(points && tonguePose(frame, points, expressions), time);
+          expressions.tongueOut = pose.out;
+          expressions.tongueYaw = pose.yaw;
+          expressions.tongueCurl = pose.curl;
+          expressions.tongueRoll = pose.roll;
         } catch {
-          // Pixel readback is optional. Keep tracking and the manual shortcut available.
+          // Pixel readback is optional. Keep tracking available.
           canReadPixels = false;
         }
       }

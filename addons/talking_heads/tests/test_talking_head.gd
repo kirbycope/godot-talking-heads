@@ -81,7 +81,7 @@ func test_hold_keeps_a_shape_on() -> void:
 
 func test_finds_the_face_of_a_model() -> void:
 	talker.find_face_in(head())
-	assert_eq(talker.meshes.size(), 2, "the mouth, and the eyelids, which have only the blinks")
+	assert_eq(talker.meshes.size(), 4, "including meshes with only optional keys")
 	assert_not_null(found(&"Mouth"))
 	assert_not_null(found(&"Eyelids"))
 
@@ -93,13 +93,13 @@ func test_finds_a_face_already_beside_it() -> void:
 	var beside: TalkingHead = TalkingHead.new()
 	beside.listen_bus = &""
 	parent.add_child(beside)
-	assert_eq(beside.meshes.size(), 2, "found in _ready")
+	assert_eq(beside.meshes.size(), 4, "found in _ready")
 
 
 func test_a_faceless_node_keeps_the_face() -> void:
 	talker.find_face_in(head())
 	talker.find_face_in(autofree(Node3D.new()))
-	assert_eq(talker.meshes.size(), 2)
+	assert_eq(talker.meshes.size(), 4)
 
 
 func test_moves_the_mesh_and_eases_back() -> void:

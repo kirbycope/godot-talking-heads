@@ -7,9 +7,29 @@ with a recorded line from Rhubarb Lip Sync's cues or with how loud the voice is.
 can squint, raise a single eyebrow and look around. The camera can drive the face and skeleton locally on desktop
 and web. Enable Webcam in the demo, or set `head.expression = "skeptical"` without a camera. For desktop capture
 the demo expects Python 3.11 with Playwright and Chromium installed. Copy `addons/talking_heads/capture/` beside
-the exported HTML or executable as `capture/`. See the addon guide for the optional OpenCV backend.
+the desktop executable. See the addon guide for the optional OpenCV backend.
 
-Play the demo in a browser at <https://timothycope.com/godot-talking-heads/>.
+## Run the web demo locally
+
+With a built copy, run `python tools/serve_web.py`. It opens the demo on a free loopback port. Leave the
+terminal open until you finish, then press Ctrl+C. The browser runs Godot and the tracker locally.
+Opening `index.html` directly from disk will not work.
+
+1. Face forward, then switch on **Webcam (face)** and grant camera access. The first face sets the
+   neutral head angle. Toggle the webcam off and on to reset it. The microphone is independent.
+2. Turn, wink, raise a brow, smile, make an O, or stick out your tongue. The tip follows visible
+   motion. Its depth, bend and twist are estimates from color and position. Use even light.
+3. To try it without a camera, choose `tongueOut` or `tongueLeft` under **Hold a shape**.
+   Choose **Nothing** to release it. Use landscape on small screens.
+
+To rebuild, install Godot 4.8 and matching web templates, open the project to finish importing,
+and export **Web** to `build/index.html`. The preset includes the `talking_heads_capture` feature.
+The addon writes the camera worker, local model, WebAssembly and license files to `build/capture/`.
+Serve the whole `build/` directory together over localhost or HTTPS. The Pages workflow builds
+the same preset for <https://timothycope.com/godot-talking-heads/>.
+
+After export, run `python tools/web_smoke_test.py` with Playwright and Chromium installed.
+It uses a generated blank video stream to check the webcam switch and worker without device access.
 
 **[Read the full documentation](addons/talking_heads/README.md)**, which ships with the addon so it is there
 however you installed it.

@@ -119,8 +119,15 @@ func _on_copy_me_pressed() -> void:
 	$Mimic.start(true, true)    # camera, microphone
 ```
 
-- Copy the complete `capture/` directory next to the HTML or desktop executable after exporting.
-  The worker reads the model, JS and WASM from that directory. Serve WASM as `application/wasm`.
+- For web builds, enable the Talking Heads plugin and add `talking_heads_capture` under the Web
+  preset's custom features. Export to a dedicated folder. The plugin copies the browser files
+  beside the HTML in `capture/`. Serve WASM as `application/wasm`. Desktop exports still need
+  the complete `capture/` folder beside the executable.
+- The demo listens to `face_pose(rotation, eyes)` to steer its head and pupils without a skeleton.
+  Tongue meshes can carry `tongueOut` alone, or also `tongueLeft`, `tongueRight`, `tongueUp`,
+  `tongueDown`, `tongueRollLeft` and `tongueRollRight`. The optional `tongueStraight` corrective
+  keeps the tip level until it clears the mouth. The helper reads only the small area around the lips
+  for these estimates. Poor light and similar lip and tongue colors can fool it.
 - Desktop capture is opt-in. Set `python` to the interpreter path. The demo uses `python3.11.exe`
   on Windows and `python3` elsewhere. The default desktop backend requires Python Playwright and
   its Chromium installation. A local helper runs the same worker as the browser and sends compact
